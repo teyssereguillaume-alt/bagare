@@ -1,0 +1,236 @@
+// Test de bout en bout dans deux navigateurs (Playwright + Chromium).
+// Prérequis : build de production (npm run build) et Playwright disponible
+// (npm i -D playwright && npx playwright install chromium).
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch {
+  console.error('Playwright est introuvable. Installez-le : npm i -D playwright && npx playwright install chromium');
+  process.exit(1);
+}
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const port = Number(process.env.E2E_PORT ?? 4321);
+const base = `http://127.0.0.1:${port}`;
+const shots = process.env.E2E_SCREENSHOTS ?? `${root}e2e-screenshots`;
+mkdirSync(shots, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+const check = (label, ok, detail = '') => {
+  results.push({ label, ok });
+  console.log(`${ok ? '✔' : '✘'} ${label}${detail ? ` (${detail})` : ''}`);
+};
+
+const server = spawn(process.execPath, ['server/dist/index.js'], {
+  cwd: root,
+  env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'warn' },
+  stdio: ['ignore', 'inherit', 'inherit'],
+});
+
+async function waitHealth() {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const r = await fetch(`${base}/health`);
+      if (r.ok) return;
+    } catch {
+      /* pas encore prêt */
+    }
+    await sleep(100);
+  }
+  throw new Error('Le serveur ne démarre pas');
+}
+
+async function until(page, fn, timeout = 15000, label = '') {
+  const start = Date.now();
+  for (;;) {
+    const v = await page.evaluate(fn).catch(() => null);
+    if (v) return v;
+    if (Date.now() - start > timeout) throw new Error(`Délai dépassé : ${label}`);
+    await sleep(100);
+  }
+}
+
+let browser;
+let exitCode = 0;
+try {
+  await waitHealth();
+  browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+  const mk = async (name) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(`${name} console: ${m.text()}`);
+    });
+    return { page, errors };
+  };
+  const A = await mk('A');
+  const B = await mk('B');
+
+  // ---- Menu
+  await A.page.goto(base);
+  await A.page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
+  await until(A.page, () => document.querySelector('.status-pill')?.textContent?.includes('connecté'), 10000, 'connexion');
+  await sleep(800);
+  await A.page.screenshot({ path: `${shots}/01-menu.png` });
+  check('Menu principal affiché et serveur connecté', true);
+
+  // ---- Création de salle
+  await A.page.getByRole('button', { name: 'CRÉER UNE SALLE' }).first().click();
+  await A.page.locator('.dialog input[type=text]').fill('Alice');
+  await A.page.getByRole('button', { name: 'CRÉER', exact: true }).click();
+  await A.page.waitForSelector('.lobby .code');
+  const code = (await A.page.locator('.lobby .code').textContent())?.trim() ?? '';
+  check('Salle créée avec un code de 6 caractères', /^[A-Z0-9]{6}$/.test(code), code);
+
+  // ---- Rejoindre avec un code invalide puis valide
+  await B.page.goto(base);
+  await B.page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
+  await until(B.page, () => document.querySelector('.status-pill')?.textContent?.includes('connecté'), 10000, 'connexion B');
+  await B.page.getByRole('button', { name: 'REJOINDRE UNE SALLE' }).click();
+  await B.page.locator('.code-input').fill('ZZZZZZ');
+  await B.page.locator('.dialog input[type=text]').nth(1).fill('Bob');
+  await B.page.getByRole('button', { name: 'REJOINDRE', exact: true }).click();
+  await B.page.waitForFunction(() => document.querySelector('.dialog .error-text')?.textContent?.length > 0);
+  const err = await B.page.locator('.dialog .error-text').textContent();
+  check('Code inexistant refusé avec un message clair', !!err && err.includes("n'existe pas"), err ?? '');
+  await B.page.locator('.code-input').fill(code);
+  await B.page.getByRole('button', { name: 'REJOINDRE', exact: true }).click();
+  await B.page.waitForSelector('.lobby .code');
+  await until(A.page, () => document.querySelectorAll('.lobby .pcard:not(.empty)').length === 2, 5000, 'deux joueurs');
+  await A.page.screenshot({ path: `${shots}/02-lobby.png` });
+  check('Le second joueur rejoint le salon', true);
+
+  // ---- Troisième joueur refusé
+  const C = await mk('C');
+  await C.page.goto(`${base}/?salle=${code}`);
+  await C.page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
+  await until(C.page, () => document.querySelector('.status-pill')?.textContent?.includes('connecté'), 10000, 'connexion C');
+  await C.page.locator('.dialog input[type=text]').nth(1).fill('Charlie');
+  await C.page.getByRole('button', { name: 'REJOINDRE', exact: true }).click();
+  await C.page.waitForFunction(() => document.querySelector('.dialog .error-text')?.textContent?.length > 0);
+  const errC = await C.page.locator('.dialog .error-text').textContent();
+  check('Un troisième joueur est refusé (salle complète)', !!errC && errC.includes('complète'), errC ?? '');
+  await C.page.context().close();
+
+  // ---- Choix de l'arène : B est prêt, A choisit la ville miniature
+  await B.page.getByRole('button', { name: 'PRÊT !' }).click();
+  await until(A.page, () => window.__duelzone.room()?.players?.[1]?.ready === true, 5000, 'B prêt');
+  await A.page.locator('.map-card', { hasText: 'Ville miniature' }).click();
+  await until(A.page, () => window.__duelzone.info()?.map === 'mini-city', 20000, 'arène chargée chez A');
+  await until(B.page, () => window.__duelzone.info()?.map === 'mini-city', 20000, 'arène chargée chez B');
+  const selB = await B.page.locator('.map-card.selected').textContent();
+  const bReady = await A.page.evaluate(() => window.__duelzone.room().players[1].ready);
+  check("Choix de l'arène synchronisé (ville miniature chez les deux joueurs)", (selB ?? '').includes('Ville miniature'), selB ?? '');
+  check("Changer d'arène annule le « prêt » des joueurs", bReady === false);
+  await A.page.screenshot({ path: `${shots}/02b-lobby-arene.png` });
+
+  // ---- Prêts -> compte à rebours -> combat
+  await A.page.getByRole('button', { name: 'PRÊT !' }).click();
+  await B.page.getByRole('button', { name: 'PRÊT !' }).click();
+  await until(A.page, () => window.__duelzone?.room()?.phase === 'countdown', 5000, 'compte à rebours');
+  const arena = await B.page.evaluate(() => window.__duelzone.room()?.mapId);
+  check('Le match démarre quand les deux joueurs sont prêts', arena === 'mini-city', `arène ${arena}`);
+  for (const P of [A, B]) {
+    await P.page.mouse.click(640, 360);
+  }
+  await sleep(300);
+  const lockA = await A.page.evaluate(() => document.pointerLockElement?.id ?? null);
+  check('Verrouillage du pointeur (Pointer Lock)', lockA === 'game-canvas', String(lockA));
+  await A.page.screenshot({ path: `${shots}/03-countdown.png` });
+  await until(A.page, () => window.__duelzone?.room()?.phase === 'playing', 6000, 'combat');
+
+  // ---- Déplacements synchronisés
+  const a0 = await A.page.evaluate(() => window.__duelzone.info());
+  const b0 = await B.page.evaluate(() => window.__duelzone.info());
+  await A.page.keyboard.down('KeyW');
+  await A.page.keyboard.down('ShiftLeft');
+  await sleep(1200);
+  await A.page.keyboard.up('ShiftLeft');
+  await A.page.keyboard.up('KeyW');
+  await sleep(500);
+  const a1 = await A.page.evaluate(() => window.__duelzone.info());
+  const b1 = await B.page.evaluate(() => window.__duelzone.info());
+  const movedA = Math.hypot(a1.pos[0] - a0.pos[0], a1.pos[2] - a0.pos[2]);
+  const seenByB = b1.other && b0.other ? Math.hypot(b1.other[0] - b0.other[0], b1.other[2] - b0.other[2]) : 0;
+  const syncErr = b1.other ? Math.hypot(b1.other[0] - a1.pos[0], b1.other[2] - a1.pos[2]) : 99;
+  check('Le joueur A se déplace (prédiction locale)', movedA > 3, `${movedA.toFixed(2)} m`);
+  check("Le déplacement de A est visible chez B", seenByB > 3, `${seenByB.toFixed(2)} m`);
+  check('Positions synchronisées (écart < 0,5 m)', syncErr < 0.5, `${syncErr.toFixed(3)} m`);
+
+  // ---- Saut et changement d'arme
+  await A.page.keyboard.press('Space');
+  await A.page.keyboard.press('Digit1');
+  await sleep(600);
+  const a2 = await A.page.evaluate(() => window.__duelzone.info());
+  check("Changement d'arme (touche 1 → pistolet)", a2.weapon === 0, `arme ${a2.weapon}`);
+
+  // ---- Tir
+  const magBefore = a2.mag[0];
+  await A.page.mouse.down();
+  await sleep(80);
+  await A.page.mouse.up();
+  await sleep(400);
+  const a3 = await A.page.evaluate(() => window.__duelzone.info());
+  check('Le tir consomme une munition (validé par le serveur)', a3.mag[0] === magBefore - 1, `${magBefore} → ${a3.mag[0]}`);
+  await A.page.keyboard.press('KeyR');
+  const started = await until(A.page, () => window.__duelzone.info().reloading, 3000, 'début du rechargement').catch(() => false);
+  // Rendu logiciel très lent ici : on attend la fin plutôt qu'un délai fixe.
+  const a4 = await until(A.page, () => { const i = window.__duelzone.info(); return i.mag[0] === 12 ? i : null; }, 8000, 'fin du rechargement').catch(() => null);
+  check('Rechargement (touche R, chargeur et réserve validés par le serveur)', !!started && !!a4 && a4.reserve[0] === 47, a4 ? `12 / ${a4.reserve[0]}` : 'non terminé');
+
+  // Rapproche B de A pour une capture en jeu
+  await B.page.keyboard.down('KeyW');
+  await sleep(900);
+  await B.page.keyboard.up('KeyW');
+  await A.page.mouse.down({ button: 'right' });
+  await sleep(400);
+  await A.page.screenshot({ path: `${shots}/04-ingame-A.png` });
+  await A.page.mouse.up({ button: 'right' });
+  await B.page.screenshot({ path: `${shots}/05-ingame-B.png` });
+  const perf = await A.page.evaluate(() => window.__duelzone.info());
+  console.log(`   Rendu (SwiftShader, sans GPU) : ${perf.fps} FPS, ${perf.drawCalls} appels de rendu, ${perf.triangles} triangles, corrections=${perf.corrections}`);
+
+  // ---- Pause puis abandon de B -> victoire de A
+  await B.page.keyboard.press('Escape');
+  await B.page.waitForSelector('.overlay:not(.hidden) >> text=PAUSE');
+  await B.page.screenshot({ path: `${shots}/06-pause.png` });
+  check('Échap libère la souris et ouvre le menu pause', true);
+  await B.page.getByRole('button', { name: 'QUITTER LA PARTIE' }).click();
+  await until(A.page, () => window.__duelzone?.room()?.phase === 'matchEnd', 5000, 'fin de match');
+  await A.page.waitForSelector('.results:not(.hidden) .verdict');
+  await sleep(1500);
+  await A.page.screenshot({ path: `${shots}/07-victory.png` });
+  const verdict = await A.page.locator('.results .verdict').textContent();
+  check("Écran de victoire après l'abandon de l'adversaire", verdict?.includes('VICTOIRE') ?? false, verdict ?? '');
+  await until(B.page, () => document.querySelector('.menu') && !document.querySelector('.menu').classList.contains('hidden'), 5000, 'retour menu B');
+  check('Le joueur qui quitte revient au menu principal', true);
+
+  // ---- Après le match : retour au salon pour choisir une autre arène
+  await A.page.getByRole('button', { name: 'CHANGER D’ARÈNE' }).click();
+  await A.page.waitForSelector('.lobby .map-card.selected', { timeout: 5000 });
+  await A.page.locator('.map-card', { hasText: 'Arène désertique' }).click();
+  await until(A.page, () => window.__duelzone.info()?.map === 'desert-arena' && window.__duelzone.room()?.phase === 'lobby', 20000, 'désert');
+  await sleep(800);
+  await A.page.screenshot({ path: `${shots}/08-retour-salon.png` });
+  check("« CHANGER D'ARÈNE » ramène au salon et permet de choisir une autre arène", true);
+
+  const errors = [...A.errors, ...B.errors].filter((e) => !e.includes('deprecated parameters'));
+  check('Aucune erreur JavaScript dans les navigateurs', errors.length === 0, errors.slice(0, 3).join(' | '));
+} catch (e) {
+  console.error('✘ Échec du scénario :', e);
+  exitCode = 1;
+} finally {
+  await browser?.close();
+  server.kill('SIGTERM');
+}
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} vérifications réussies. Captures : ${shots}`);
+process.exit(exitCode || (failed ? 1 : 0));

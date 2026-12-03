@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="DUEL ZONE - FPS multijoueur 1 contre 1 cartoon, directement dans le navigateur." />
+    <meta name="theme-color" content="#ff6b35" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>DUEL ZONE</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Vue du jeu"></canvas>
+      <div id="ui-root"></div>
+      <div id="boot" class="boot">
+        <div class="boot-logo">DUEL<span>ZONE</span></div>
+        <div class="boot-bar"><div></div></div>
+        <p class="boot-text">Chargement de l'usine…</p>
+      </div>
+    </div>
+    <noscript>DUEL ZONE nécessite JavaScript et WebGL.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

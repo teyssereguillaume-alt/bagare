@@ -1,0 +1,49 @@
+{
+  "name": "duel-zone",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DUEL ZONE - FPS multijoueur 1v1 cartoon dans le navigateur",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n serveur,client -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "tsx watch --clear-screen=false --tsconfig server/tsconfig.json server/src/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "typecheck": "tsc -p client/tsconfig.json --noEmit && tsc -p server/tsconfig.json --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "build": "npm run typecheck && npm run build:client && npm run build:server",
+    "build:client": "vite build --config client/vite.config.ts",
+    "build:server": "node scripts/build-server.mjs",
+    "start": "node server/dist/index.js",
+    "test": "vitest run",
+    "test:e2e": "node scripts/e2e-browser.mjs",
+    "test:latence": "tsx --tsconfig tests/tsconfig.json scripts/e2e-latency.ts",
+    "zip": "node scripts/make-zip.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.19.3",
+    "compression": "1.8.2",
+    "express": "5.2.1",
+    "socket.io": "4.8.3"
+  },
+  "devDependencies": {
+    "@fontsource/fredoka": "5.2.8",
+    "@fontsource/luckiest-guy": "5.2.8",
+    "@types/compression": "1.8.1",
+    "@types/express": "5.0.3",
+    "@types/node": "22.18.0",
+    "@types/three": "0.181.0",
+    "concurrently": "9.2.5",
+    "esbuild": "0.28.2",
+    "socket.io-client": "4.8.3",
+    "three": "0.181.0",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "ws": "^8.22.3"
+  }
+}

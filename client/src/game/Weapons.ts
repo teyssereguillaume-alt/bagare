@@ -1,0 +1,297 @@
+/**
+ * Modèles 3D originaux des armes (construits en code) et arme en vue à la
+ * première personne avec ses animations (balancement, recul, rechargement,
+ * changement d'arme, visée).
+ */
+import * as THREE from 'three';
+import { WEAPONS, type WeaponId } from '@shared/constants/weapons';
+import { addOutline, starTexture, toon } from './Materials';
+
+export interface WeaponModel {
+  group: THREE.Group;
+  muzzle: THREE.Object3D;
+  /** Partie animée lors du rechargement (chargeur, pompe…). */
+  mag: THREE.Object3D | null;
+}
+
+function part(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  color: number,
+  pos: [number, number, number],
+  rot: [number, number, number] = [0, 0, 0],
+  outline = 0.008,
+  emissive?: number,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geo, toon(color, emissive ? { emissive } : {}));
+  m.position.set(...pos);
+  m.rotation.set(...rot);
+  if (outline > 0) addOutline(m, outline);
+  parent.add(m);
+  return m;
+}
+
+const box = (x: number, y: number, z: number) => new THREE.BoxGeometry(x, y, z);
+const cylZ = (r: number, len: number, seg = 14) => {
+  const g = new THREE.CylinderGeometry(r, r, len, seg);
+  g.rotateX(Math.PI / 2);
+  return g;
+};
+
+/** Construit le modèle d'une arme orientée vers -Z, origine au niveau de la poignée. */
+export function makeWeaponModel(id: WeaponId, outline = true): WeaponModel {
+  const g = new THREE.Group();
+  const o = outline ? 0.008 : 0;
+  const muzzle = new THREE.Object3D();
+  let mag: THREE.Object3D | null = null;
+  const ink = 0x1d1b3a;
+  switch (id) {
+    case 'pistol': {
+      part(g, box(0.07, 0.09, 0.26), 0xff8a1f, [0, 0.06, -0.06], [0, 0, 0], o);
+      part(g, cylZ(0.022, 0.08), ink, [0, 0.07, -0.22], [0, 0, 0], o);
+      part(g, box(0.06, 0.13, 0.07), 0x6b3e26, [0, -0.04, 0.03], [0.25, 0, 0], o);
+      part(g, box(0.02, 0.03, 0.02), ink, [0, 0.115, -0.17], [0, 0, 0], 0);
+      part(g, box(0.075, 0.025, 0.1), 0xffd23f, [0, 0.105, -0.04], [0, 0, 0], 0);
+      mag = part(g, box(0.045, 0.1, 0.05), 0x3d405b, [0, -0.06, 0.035], [0.25, 0, 0], 0);
+      muzzle.position.set(0, 0.07, -0.27);
+      break;
+    }
+    case 'rifle': {
+      part(g, box(0.08, 0.11, 0.5), 0x22c7b8, [0, 0.06, -0.12], [0, 0, 0], o);
+      part(g, cylZ(0.024, 0.22), ink, [0, 0.07, -0.47], [0, 0, 0], o);
+      part(g, box(0.07, 0.1, 0.22), 0x1aa89b, [0, 0.04, 0.22], [0, 0, 0], o);
+      part(g, box(0.05, 0.12, 0.06), 0x3d405b, [0, -0.04, 0.06], [0.3, 0, 0], o);
+      mag = part(g, box(0.05, 0.16, 0.08), 0xffd23f, [0, -0.06, -0.1], [-0.25, 0, 0], o);
+      part(g, cylZ(0.03, 0.14), ink, [0, 0.15, -0.08], [0, 0, 0], o);
+      part(g, cylZ(0.022, 0.01), 0x8ecae6, [0, 0.15, -0.155], [0, 0, 0], 0, 0x2a5a80);
+      part(g, box(0.085, 0.03, 0.2), 0xef476f, [0, 0.0, -0.25], [0, 0, 0], 0);
+      muzzle.position.set(0, 0.07, -0.59);
+      break;
+    }
+    case 'shotgun': {
+      part(g, cylZ(0.035, 0.6), 0xe8423f, [-0.034, 0.08, -0.25], [0, 0, 0], o);
+      part(g, cylZ(0.035, 0.6), 0xe8423f, [0.034, 0.08, -0.25], [0, 0, 0], o);
+      part(g, box(0.15, 0.04, 0.06), ink, [0, 0.08, -0.53], [0, 0, 0], 0);
+      mag = part(g, box(0.1, 0.07, 0.2), 0xb5763a, [0, 0.01, -0.28], [0, 0, 0], o);
+      part(g, box(0.1, 0.1, 0.18), 0x3d405b, [0, 0.06, 0.02], [0, 0, 0], o);
+      part(g, box(0.08, 0.11, 0.22), 0xb5763a, [0, 0.01, 0.2], [-0.15, 0, 0], o);
+      part(g, box(0.05, 0.11, 0.06), 0x6b3e26, [0, -0.06, 0.08], [0.3, 0, 0], o);
+      muzzle.position.set(0, 0.08, -0.56);
+      break;
+    }
+    case 'sniper': {
+      part(g, box(0.07, 0.1, 0.6), 0x8e5cf7, [0, 0.05, -0.1], [0, 0, 0], o);
+      part(g, cylZ(0.02, 0.5), ink, [0, 0.06, -0.65], [0, 0, 0], o);
+      part(g, cylZ(0.034, 0.05), ink, [0, 0.06, -0.9], [0, 0, 0], o);
+      part(g, cylZ(0.045, 0.3), 0x3d405b, [0, 0.17, -0.1], [0, 0, 0], o);
+      part(g, cylZ(0.052, 0.04), ink, [0, 0.17, -0.27], [0, 0, 0], 0);
+      part(g, cylZ(0.04, 0.01), 0x48cae4, [0, 0.17, -0.29], [0, 0, 0], 0, 0x1a6a8a);
+      part(g, box(0.07, 0.12, 0.24), 0x6a3fcf, [0, 0.02, 0.28], [-0.1, 0, 0], o);
+      part(g, box(0.05, 0.12, 0.06), 0x3d405b, [0, -0.05, 0.06], [0.3, 0, 0], o);
+      mag = part(g, box(0.05, 0.08, 0.08), 0xffd23f, [0, -0.04, -0.08], [0, 0, 0], o);
+      muzzle.position.set(0, 0.06, -0.93);
+      break;
+    }
+    case 'launcher': {
+      part(g, cylZ(0.1, 0.8), 0x5bd13a, [0, 0.12, -0.15], [0, 0, 0], o);
+      for (const z of [-0.45, -0.15, 0.15]) part(g, cylZ(0.105, 0.05), 0xffd23f, [0, 0.12, z], [0, 0, 0], 0);
+      part(g, cylZ(0.125, 0.08), ink, [0, 0.12, -0.56], [0, 0, 0], o);
+      const tip = new THREE.ConeGeometry(0.07, 0.15, 12);
+      tip.rotateX(-Math.PI / 2);
+      mag = part(g, tip, 0xef476f, [0, 0.12, -0.62], [0, 0, 0], o);
+      part(g, box(0.05, 0.12, 0.06), 0x3d405b, [0, -0.02, 0.0], [0.3, 0, 0], o);
+      part(g, box(0.05, 0.1, 0.06), 0x3d405b, [0, -0.0, -0.3], [0.2, 0, 0], o);
+      part(g, box(0.03, 0.08, 0.06), ink, [0.08, 0.22, -0.2], [0, 0, 0], 0);
+      muzzle.position.set(0, 0.12, -0.62);
+      break;
+    }
+  }
+  g.add(muzzle);
+  return { group: g, muzzle, mag };
+}
+
+export interface ViewModelState {
+  weapon: number;
+  speed: number;
+  grounded: boolean;
+  sprinting: boolean;
+  aiming: boolean;
+  /** Progression du rechargement 0..1, ou -1 si inactif. */
+  reload: number;
+  /** Progression de la sortie d'arme 0..1, ou -1 si inactive. */
+  switching: number;
+  lookDx: number;
+  lookDy: number;
+  visible: boolean;
+}
+
+const HIP: [number, number, number] = [0.24, -0.25, -0.5];
+const AIM: Record<WeaponId, [number, number, number]> = {
+  pistol: [0, -0.135, -0.38],
+  rifle: [0, -0.215, -0.4],
+  shotgun: [0, -0.15, -0.42],
+  sniper: [0, -0.17, -0.3],
+  launcher: [0.12, -0.3, -0.5],
+};
+
+/** Arme tenue à la première personne, rendue dans une scène séparée. */
+export class WeaponViewModel {
+  readonly scene = new THREE.Scene();
+  readonly camera: THREE.PerspectiveCamera;
+  private readonly pivot = new THREE.Group();
+  private readonly models: WeaponModel[];
+  private readonly arm: THREE.Group;
+  private readonly flash: THREE.Mesh;
+  private flashT = 0;
+  private kickT = 0;
+  private kickAmount = 0;
+  private bobPhase = 0;
+  private aimBlend = 0;
+  private sway = new THREE.Vector2();
+  private current = -1;
+  private readonly tmp = new THREE.Vector3();
+
+  constructor(armColor: number) {
+    this.camera = new THREE.PerspectiveCamera(65, 1, 0.01, 10);
+    this.scene.add(this.camera);
+    this.camera.add(this.pivot);
+    this.models = WEAPONS.map((w) => {
+      const m = makeWeaponModel(w.id);
+      m.group.visible = false;
+      this.pivot.add(m.group);
+      return m;
+    });
+    // Bras + gant cartoon
+    this.arm = new THREE.Group();
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.4, 12), toon(armColor));
+    sleeve.rotation.x = Math.PI / 2 - 0.3;
+    sleeve.position.set(0.02, -0.12, 0.22);
+    addOutline(sleeve, 0.01);
+    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 10), toon(0xffffff));
+    glove.scale.set(1, 0.9, 1.2);
+    glove.position.set(0, -0.04, 0.04);
+    addOutline(glove, 0.01);
+    this.arm.add(sleeve, glove);
+    this.pivot.add(this.arm);
+    // Éclair de bouche
+    this.flash = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.35, 0.35),
+      new THREE.MeshBasicMaterial({ map: starTexture(), transparent: true, depthWrite: false, blending: THREE.NormalBlending }),
+    );
+    this.flash.visible = false;
+    this.pivot.add(this.flash);
+    const light = new THREE.HemisphereLight(0xffffff, 0x8899aa, 2.2);
+    const dir = new THREE.DirectionalLight(0xffffff, 1.4);
+    dir.position.set(1, 2, 1);
+    this.scene.add(light, dir);
+    this.setWeapon(1);
+  }
+
+  setArmColor(color: number): void {
+    const sleeve = this.arm.children[0] as THREE.Mesh;
+    sleeve.material = toon(color);
+  }
+
+  setWeapon(i: number): void {
+    if (i === this.current) return;
+    this.current = i;
+    this.models.forEach((m, idx) => (m.group.visible = idx === i));
+  }
+
+  fire(weapon: number): void {
+    const w = WEAPONS[weapon]!;
+    this.kickT = 1;
+    this.kickAmount = w.id === 'sniper' || w.id === 'shotgun' || w.id === 'launcher' ? 1.6 : w.id === 'rifle' ? 0.6 : 1;
+    this.flashT = 0.06;
+    this.flash.rotation.z = Math.random() * Math.PI;
+    const s = w.id === 'shotgun' || w.id === 'launcher' ? 1.6 : w.id === 'sniper' ? 1.4 : 1;
+    this.flash.scale.setScalar(s * (0.8 + Math.random() * 0.4));
+  }
+
+  setAspect(aspect: number): void {
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Position monde (scène de l'arme) de la bouche du canon. */
+  muzzleLocal(out: THREE.Vector3): THREE.Vector3 {
+    const m = this.models[Math.max(0, this.current)]!.muzzle;
+    m.getWorldPosition(this.tmp);
+    return out.copy(this.tmp);
+  }
+
+  update(dt: number, s: ViewModelState): void {
+    this.pivot.visible = s.visible;
+    if (!s.visible) return;
+    this.setWeapon(s.weapon);
+    const w = WEAPONS[s.weapon]!;
+    const model = this.models[s.weapon]!;
+
+    this.aimBlend += ((s.aiming ? 1 : 0) - this.aimBlend) * Math.min(1, dt * 14);
+    const moving = s.grounded ? Math.min(1, s.speed / 6) : 0;
+    this.bobPhase += dt * (s.sprinting ? 13 : 9) * (moving > 0.05 ? 1 : 0);
+    const bobAmp = moving * (s.sprinting ? 0.035 : 0.02) * (1 - this.aimBlend * 0.85);
+    this.sway.x += (-s.lookDx * 0.0006 - this.sway.x) * Math.min(1, dt * 10);
+    this.sway.y += (s.lookDy * 0.0006 - this.sway.y) * Math.min(1, dt * 10);
+    this.sway.clampScalar(-0.04, 0.04);
+
+    const aim = AIM[w.id];
+    const px = HIP[0] + (aim[0] - HIP[0]) * this.aimBlend;
+    const py = HIP[1] + (aim[1] - HIP[1]) * this.aimBlend;
+    const pz = HIP[2] + (aim[2] - HIP[2]) * this.aimBlend;
+
+    this.kickT = Math.max(0, this.kickT - dt * 9);
+    const kick = this.kickT * this.kickT * this.kickAmount;
+    let rx = kick * 0.18;
+    let rz = 0;
+    let ry = 0;
+    let dy = 0;
+    let dz = kick * 0.06;
+
+    // Sprint : arme inclinée
+    const sprint = s.sprinting ? 1 : 0;
+    rz += sprint * 0.5;
+    ry += sprint * 0.4;
+    dy -= sprint * 0.05;
+
+    // Rechargement : arme qui pivote vers le bas, chargeur qui descend
+    if (s.reload >= 0) {
+      const k = Math.sin(Math.min(1, s.reload) * Math.PI);
+      rx -= k * 0.6;
+      rz += k * 0.5;
+      dy -= k * 0.08;
+      if (model.mag) model.mag.position.y = (model.mag.userData.baseY ??= model.mag.position.y) - k * 0.12;
+    } else if (model.mag && model.mag.userData.baseY !== undefined) {
+      model.mag.position.y = model.mag.userData.baseY;
+    }
+    // Sortie de l'arme : remonte depuis le bas
+    if (s.switching >= 0) {
+      const k = 1 - Math.min(1, s.switching);
+      dy -= k * k * 0.35;
+      rx -= k * 0.8;
+    }
+
+    this.pivot.position.set(
+      px + Math.cos(this.bobPhase) * bobAmp + this.sway.x,
+      py + Math.abs(Math.sin(this.bobPhase)) * bobAmp + this.sway.y + dy,
+      pz + dz,
+    );
+    this.pivot.rotation.set(rx, ry + this.sway.x * 2, rz);
+
+    // Le bras suit l'arme (main sur la poignée)
+    this.arm.position.set(0, 0, 0);
+    this.arm.visible = this.aimBlend < 0.98 || w.id !== 'sniper';
+    model.group.visible = !(w.id === 'sniper' && this.aimBlend > 0.95);
+    this.arm.visible = model.group.visible;
+
+    // Éclair
+    this.flashT -= dt;
+    this.flash.visible = this.flashT > 0;
+    if (this.flash.visible) this.flash.position.copy(model.muzzle.position).add(this.tmp.set(0, 0, -0.08));
+  }
+
+  /** Mise à l'échelle du champ de vision de l'arme pendant la visée. */
+  get aimAmount(): number {
+    return this.aimBlend;
+  }
+}

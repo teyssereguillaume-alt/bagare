@@ -1,0 +1,280 @@
+/**
+ * Interface de combat : vie, munitions, arme, rechargement, viseur, scores,
+ * chronomètre, manche, notifications, connexion de l'adversaire.
+ */
+import { MAX_HEALTH } from '@shared/constants/game';
+import { WEAPONS } from '@shared/constants/weapons';
+import type { KillFeedEvent, PlayerSlot, RoomStateDTO } from '@shared/types/protocol';
+import { h } from './dom';
+
+export interface HudFrame {
+  hp: number;
+  weapon: number;
+  mag: number[];
+  reserve: number[];
+  reload: number; // progression 0..1, -1 inactif
+  spreadPx: number;
+  aiming: boolean;
+  scoped: boolean;
+  alive: boolean;
+  serverNow: number;
+  fps: number;
+  ping: number;
+  locked: boolean;
+}
+
+export class HUD {
+  readonly el: HTMLDivElement;
+  private readonly name0: HTMLSpanElement;
+  private readonly name1: HTMLSpanElement;
+  private readonly sc0: HTMLSpanElement;
+  private readonly sc1: HTMLSpanElement;
+  private readonly conn0: HTMLSpanElement;
+  private readonly conn1: HTMLSpanElement;
+  private readonly pips0: HTMLDivElement;
+  private readonly pips1: HTMLDivElement;
+  private readonly timerBox: HTMLDivElement;
+  private readonly timer: HTMLSpanElement;
+  private readonly roundLabel: HTMLSpanElement;
+  private readonly hpNum: HTMLDivElement;
+  private readonly hpFill: HTMLDivElement;
+  private readonly heart: HTMLDivElement;
+  private readonly mag: HTMLSpanElement;
+  private readonly res: HTMLSpanElement;
+  private readonly wname: HTMLDivElement;
+  private readonly slots: HTMLDivElement[] = [];
+  private readonly crosshair: HTMLDivElement;
+  private readonly chParts: HTMLElement[];
+  private readonly hitmarker: HTMLDivElement;
+  private readonly reloadBox: HTMLDivElement;
+  private readonly reloadFill: HTMLDivElement;
+  private readonly center: HTMLDivElement;
+  private readonly killfeed: HTMLDivElement;
+  private readonly notice: HTMLDivElement;
+  private readonly vignette: HTMLDivElement;
+  private readonly dmgDir: HTMLDivElement;
+  private readonly scope: HTMLDivElement;
+  private readonly fps: HTMLDivElement;
+  private readonly clickToPlay: HTMLDivElement;
+  private readonly dmgLayer: HTMLDivElement;
+  private state: RoomStateDTO | null = null;
+  private lastHp = MAX_HEALTH;
+  private centerKey = '';
+  private noticeTimer = 0;
+  showFps = false;
+
+  constructor() {
+    const scoreBox = (slot: 0 | 1, name: HTMLSpanElement, sc: HTMLSpanElement, conn: HTMLSpanElement, pips: HTMLDivElement) =>
+      slot === 0
+        ? h('div', { class: 'score-box p0' }, conn, h('div', {}, name, pips), sc)
+        : h('div', { class: 'score-box p1' }, sc, h('div', {}, name, pips), conn);
+    this.name0 = h('span', { class: 'nm' });
+    this.name1 = h('span', { class: 'nm' });
+    this.sc0 = h('span', { class: 'sc' }, '0');
+    this.sc1 = h('span', { class: 'sc' }, '0');
+    this.conn0 = h('span', { class: 'conn', title: 'Connexion' });
+    this.conn1 = h('span', { class: 'conn', title: 'Connexion' });
+    this.pips0 = h('div', { class: 'pips' });
+    this.pips1 = h('div', { class: 'pips' });
+    this.timer = h('span', { class: 'tm' }, '1:30');
+    this.roundLabel = h('span', { class: 'rd' }, 'Manche 1');
+    this.timerBox = h('div', { class: 'timer-box' }, this.timer, this.roundLabel);
+
+    this.hpNum = h('div', { class: 'hp-num' }, '100');
+    this.hpFill = h('div', { class: 'hp-fill' });
+    this.heart = h('div', { class: 'hp-heart' }, '♥');
+
+    this.mag = h('span', { class: 'ammo-mag' }, '30');
+    this.res = h('span', { class: 'ammo-res' }, '/ 90');
+    this.wname = h('div', { class: 'weapon-name' });
+    const slotsBox = h('div', { class: 'weapon-slots' });
+    for (const w of WEAPONS) {
+      const sw = h('span', { class: 'sw' });
+      sw.style.background = `#${w.color.toString(16).padStart(6, '0')}`;
+      const slot = h('div', { class: 'wslot', title: `${w.family} : ${w.name}` }, h('span', { class: 'n' }, String(w.slot + 1)), sw);
+      this.slots.push(slot);
+      slotsBox.append(slot);
+    }
+
+    this.chParts = ['ch-t', 'ch-b', 'ch-l', 'ch-r'].map((c) => h('i', { class: c }));
+    this.crosshair = h('div', { class: 'crosshair' }, ...this.chParts, h('i', { class: 'ch-d' }));
+    this.hitmarker = h('div', { class: 'hitmarker' });
+    this.reloadFill = h('div', {});
+    this.reloadBox = h('div', { class: 'reload-ring hidden' }, 'RECHARGEMENT', h('div', { class: 'reload-bar' }, this.reloadFill));
+    this.center = h('div', { class: 'center-msg' });
+    this.killfeed = h('div', { class: 'killfeed' });
+    this.notice = h('div', { class: 'notice hidden' });
+    this.vignette = h('div', { class: 'vignette' });
+    this.dmgDir = h('div', { class: 'dmg-dir' });
+    this.scope = h('div', { class: 'scope hidden' });
+    this.fps = h('div', { class: 'fps hidden' });
+    this.clickToPlay = h('div', { class: 'click-to-play hidden' }, 'Clique pour reprendre le contrôle');
+    this.dmgLayer = h('div', {});
+
+    this.el = h(
+      'div',
+      { class: 'hud hidden' },
+      this.scope,
+      this.vignette,
+      this.dmgDir,
+      this.dmgLayer,
+      this.crosshair,
+      this.hitmarker,
+      this.reloadBox,
+      h('div', { class: 'hud-top' }, scoreBox(0, this.name0, this.sc0, this.conn0, this.pips0), this.timerBox, scoreBox(1, this.name1, this.sc1, this.conn1, this.pips1)),
+      this.notice,
+      this.killfeed,
+      this.center,
+      h('div', { class: 'hud-health' }, this.heart, h('div', {}, this.hpNum, h('div', { class: 'hp-bar' }, this.hpFill))),
+      h('div', { class: 'hud-ammo' }, this.wname, h('div', { class: 'ammo-main' }, this.mag, this.res), slotsBox),
+      this.fps,
+      this.clickToPlay,
+    );
+  }
+
+  show(): void {
+    this.el.classList.remove('hidden');
+  }
+
+  hide(): void {
+    this.el.classList.add('hidden');
+  }
+
+  setRoom(s: RoomStateDTO): void {
+    this.state = s;
+    const p0 = s.players[0];
+    const p1 = s.players[1];
+    this.name0.textContent = (p0?.name ?? '—') + (s.you === 0 ? ' (toi)' : '');
+    this.name1.textContent = (p1?.name ?? '—') + (s.you === 1 ? ' (toi)' : '');
+    this.sc0.textContent = String(s.scores[0]);
+    this.sc1.textContent = String(s.scores[1]);
+    this.conn0.classList.toggle('off', !p0?.connected);
+    this.conn1.classList.toggle('off', !p1?.connected);
+    for (const [pips, score] of [
+      [this.pips0, s.scores[0]],
+      [this.pips1, s.scores[1]],
+    ] as const) {
+      pips.replaceChildren(...Array.from({ length: s.roundsToWin }, (_, i) => h('span', { class: `pip${i < score ? ' on' : ''}` })));
+    }
+    this.roundLabel.textContent = s.phase === 'sudden' ? 'MORT SUBITE' : `Manche ${Math.max(1, s.round)}`;
+    this.timerBox.classList.toggle('sudden', s.phase === 'sudden');
+  }
+
+  frame(f: HudFrame): void {
+    const s = this.state;
+    // Chronomètre
+    if (s) {
+      let remaining = 0;
+      if (s.pausedUntil > 0) remaining = s.phaseEndsAt - s.serverTime;
+      else if (s.phase === 'playing' || s.phase === 'sudden') remaining = s.phaseEndsAt - Math.max(f.serverNow, s.frozenUntil);
+      else if (s.phase === 'countdown') remaining = 90_000;
+      remaining = Math.max(0, remaining);
+      const sec = Math.ceil(remaining / 1000);
+      this.timer.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      this.timerBox.classList.toggle('low', s.phase === 'playing' && sec <= 10);
+    }
+    // Vie
+    const hp = Math.max(0, Math.round(f.hp));
+    this.hpNum.textContent = String(hp);
+    this.hpFill.style.width = `${(hp / MAX_HEALTH) * 100}%`;
+    this.hpFill.className = `hp-fill${hp <= 30 ? ' low' : hp <= 60 ? ' mid' : ''}`;
+    if (hp < this.lastHp) {
+      this.heart.classList.remove('hurt');
+      void this.heart.offsetWidth;
+      this.heart.classList.add('hurt');
+    }
+    this.lastHp = hp;
+    this.vignette.style.opacity = hp > 0 && hp <= 30 ? String(0.35 + (30 - hp) / 60) : '0';
+
+    // Munitions
+    const w = WEAPONS[f.weapon]!;
+    const mag = f.mag[f.weapon] ?? 0;
+    this.mag.textContent = String(mag);
+    this.mag.classList.toggle('low', mag <= Math.ceil(w.magSize * 0.25));
+    this.res.textContent = `/ ${f.reserve[f.weapon] ?? 0}`;
+    this.wname.textContent = w.name;
+    this.slots.forEach((el, i) => {
+      el.classList.toggle('active', i === f.weapon);
+      el.classList.toggle('empty', (f.mag[i] ?? 0) + (f.reserve[i] ?? 0) === 0);
+    });
+    this.reloadBox.classList.toggle('hidden', f.reload < 0 || !f.alive);
+    if (f.reload >= 0) this.reloadFill.style.width = `${Math.round(f.reload * 100)}%`;
+
+    // Viseur
+    const gap = 6 + f.spreadPx;
+    const [t, b, l, r] = this.chParts as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    t.style.top = `${-gap - 12}px`;
+    b.style.top = `${gap}px`;
+    l.style.left = `${-gap - 12}px`;
+    r.style.left = `${gap}px`;
+    this.crosshair.classList.toggle('hidden', f.scoped || !f.alive);
+    this.scope.classList.toggle('hidden', !f.scoped || !f.alive);
+
+    this.fps.classList.toggle('hidden', !this.showFps);
+    if (this.showFps) this.fps.textContent = `${Math.round(f.fps)} FPS • ${Math.round(f.ping)} ms`;
+    this.clickToPlay.classList.toggle('hidden', f.locked || !s || s.phase === 'matchEnd');
+  }
+
+  /** Message central (compte à rebours, mort subite…). Ne relance l'animation que si le texte change. */
+  setCenter(big: string, sub = '', pop = true): void {
+    const key = `${big}|${sub}`;
+    if (key === this.centerKey) return;
+    this.centerKey = key;
+    this.center.className = `center-msg${pop ? ' pop' : ''}`;
+    this.center.replaceChildren();
+    if (big) this.center.append(h('span', { class: 'big' }, big));
+    if (sub) this.center.append(h('span', { class: 'sub' }, sub));
+  }
+
+  showNotice(text: string, warn = false, ms = 3000): void {
+    this.notice.textContent = text;
+    this.notice.className = `notice${warn ? ' warn' : ''}`;
+    window.clearTimeout(this.noticeTimer);
+    if (ms > 0) this.noticeTimer = window.setTimeout(() => this.notice.classList.add('hidden'), ms);
+  }
+
+  hideNotice(): void {
+    this.notice.classList.add('hidden');
+  }
+
+  hit(headshot: boolean, kill: boolean): void {
+    this.hitmarker.className = `hitmarker${headshot ? ' head' : ''}${kill ? ' kill' : ''}`;
+    void this.hitmarker.offsetWidth;
+    this.hitmarker.classList.add('show');
+  }
+
+  damageNumber(x: number, y: number, dmg: number, head: boolean): void {
+    const el = h('div', { class: `damage-num${head ? ' head' : ''}` }, String(dmg));
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    this.dmgLayer.append(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
+  /** Indicateur de direction des dégâts (angle relatif en radians, 0 = devant). */
+  damageFrom(angle: number): void {
+    const i = h('i', {});
+    i.style.transform = `rotate(${angle}rad)`;
+    this.dmgDir.append(i);
+    setTimeout(() => i.remove(), 1200);
+  }
+
+  feed(ev: KillFeedEvent, names: [string, string]): void {
+    const wp = WEAPONS[ev.weapon]?.name ?? '';
+    const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim]);
+    const row =
+      ev.killer === null || ev.killer === ev.victim
+        ? h('div', { class: 'kf' }, victim, h('span', { class: 'wp' }, 's’est auto-éliminé'))
+        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer as PlayerSlot]), h('span', { class: 'wp' }, `[${wp}${ev.headshot ? ' • TÊTE' : ''}]`), victim);
+    this.killfeed.prepend(row);
+    while (this.killfeed.children.length > 4) this.killfeed.lastElementChild?.remove();
+    setTimeout(() => row.remove(), 6000);
+  }
+
+  clearTransient(): void {
+    this.killfeed.replaceChildren();
+    this.dmgDir.replaceChildren();
+    this.dmgLayer.replaceChildren();
+    this.setCenter('', '', false);
+  }
+}

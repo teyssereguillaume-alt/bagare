@@ -1,0 +1,29 @@
+# Blueprint Render : un seul service web Node (HTTP + WebSocket sur le même domaine).
+# Documentation : https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: duel-zone
+    runtime: node
+    plan: free
+    # Région la plus proche des joueurs : Francfort pour l'Europe (≈ 20-40 ms depuis
+    # la France, contre ≈ 150 ms pour l'Oregon, région par défaut de Render).
+    region: frankfurt
+    # Les outils de build (Vite, TypeScript) sont des devDependencies :
+    # --include=dev est nécessaire car NODE_ENV=production les exclurait.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: MAX_ROOMS
+        value: "500"
+      - key: MAX_CONNECTIONS_PER_IP
+        value: "10"
