@@ -3,7 +3,7 @@
 // pour ne pas attendre 20 s de cachette et 3 min de recherche, les échéances
 // sont avancées côté serveur, et les joueurs sont placés face à face pour que
 // le tir de A vise l'objet de B sans avoir à le chercher à la souris. Le
-// déguisement, le bouton E, l'onde, les tirs (ratés et réussis) et les manches
+// déguisement, le bouton E, l'onde, la flashbang, les tirs (ratés et réussis) et les manches
 // restent ceux du vrai jeu.
 // Prérequis : npm run build, puis Playwright (voir README, section Tests).
 // Lancement : npm run test:cache
@@ -144,15 +144,71 @@ try {
   check('Recherche : A voit l’objet de B (pas son personnage)', !!ia2 && ia2.otherVisible === false && ia2.disguiseIndex[1] === hs().disguise);
   await A.p.screenshot({ path: `${SHOTS}/25-cache-chercheur-voit-objet.png` });
 
+  // A regarde sur le côté (vers -x) : B est devant lui à l'origine, donc à sa droite.
+  await A.p.evaluate(() => (window as any).__duelzone.look(-0.05, Math.PI / 2));
+  await sleep(400);
+  const want = Math.atan2(-(pb.sim.x - pa.sim.x), -(pb.sim.z - pa.sim.z));
   hs().nextHint = 1; // indice immédiat
   const waved = await until(async () => {
     const [x, y] = [await info(A), await info(B)];
     return x.waves === 1 && y.waves === 1 ? x : null;
   }, 3000);
-  await sleep(500);
+  await sleep(700);
   const noticeA = await text(A, '.notice');
-  await A.p.screenshot({ path: `${SHOTS}/26-cache-onde-indice.png` });
-  check('Indice : une onde part de B, chez les deux joueurs', !!waved && noticeA.includes('onde'), `${noticeA} • ${(await info(A)).waves}/${(await info(B)).waves}`);
+  const noticeB = await text(B, '.notice');
+  const [ia3, ib3] = [await info(A), await info(B)];
+  await A.p.screenshot({ path: `${SHOTS}/26-cache-onde-direction.png` });
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+  check(
+    'Indice : le chercheur ne reçoit que la direction de B (le joueur caché : rien)',
+    !!waved && ia3.lastHintDir !== null && Math.abs(wrap(ia3.lastHintDir - want)) < 0.02 && ib3.lastHintDir === null && noticeA.includes('direction') && noticeB.includes('direction'),
+    `dir ${ia3.lastHintDir} / attendu ${want.toFixed(3)} • ${noticeA} • ${noticeB}`,
+  );
+  const rel = wrap(ia3.yaw - (ia3.lastHintDir ?? 0));
+  check('Flèche de l’onde autour du viseur : à droite quand A regarde ailleurs', ia3.hintArrow && Math.abs(rel - Math.PI / 2) < 0.15, `rel ${rel.toFixed(2)}`);
+  const ia4 = await until(async () => {
+    const i = await info(A);
+    return !i.hintArrow ? i : null;
+  }, 6000);
+  check('La flèche disparaît après quelques secondes', !!ia4);
+  await A.p.evaluate(() => (window as any).__duelzone.look(-0.12, 0));
+  await sleep(300);
+
+  // ------------------------------------------------------------ Flashbang
+  // B se tourne vers A et lance sa flashbang (G) vers le sol, entre eux deux.
+  await B.p.evaluate(() => (window as any).__duelzone.look(-1.0, Math.PI));
+  await sleep(300);
+  await B.p.keyboard.press('KeyG');
+  const blindAt = Date.now();
+  // Tout est relevé dès que l'écran blanc est vu (le navigateur de test est lent).
+  const blinded = await until(async () => {
+    const i = await info(A);
+    return i.flashed === 1 ? { i, srv: arena.seekerBlind(), b: await info(B), modeB: await text(B, '.mode-info') } : null;
+  }, 4000);
+  const blindStart = Date.now();
+  const ia5 = blinded?.i ?? (await info(A));
+  const ib5 = blinded?.b ?? (await info(B));
+  const noticeFlA = await text(A, '.notice');
+  const noticeFlB = await text(B, '.notice');
+  await A.p.screenshot({ path: `${SHOTS}/26b-cache-flash-aveugle.png` });
+  await B.p.screenshot({ path: `${SHOTS}/26c-cache-flash-lanceur.png` });
+  check(
+    'Flashbang (G) de B : A est aveuglé (écran blanc), B ne l’est pas',
+    !!blinded && ib5.flashed === 0 && ia5.flashes === 1 && ib5.flashes === 1 && noticeFlA.includes('aveuglé') && noticeFlB.includes('aveuglé'),
+    `${Date.now() - blindAt} ms • ${noticeFlA} • ${noticeFlB}`,
+  );
+  check('Aveuglé : A ne reçoit plus la position ni l’objet de B', !!blinded?.srv && ia5.disguiseShown[1] === false && ia5.otherVisible === false);
+  const modeFlB = blinded?.modeB ?? '';
+  const flCd = Number(/G dans (\d+) s/.exec(modeFlB)?.[1] ?? -1);
+  check('Recharge de la flashbang affichée chez B (15 s)', flCd > 8 && flCd <= HIDESEEK.flashCooldown, modeFlB);
+  const cleared = await until(async () => {
+    const i = await info(A);
+    return i.flashed === 0 && i.disguiseShown[1] ? i : null;
+  }, 6000);
+  const blindFor = Date.now() - blindStart;
+  check('Au bout de 4 s, A voit de nouveau (et l’objet de B réapparaît)', !!cleared && hs().blindMs === HIDESEEK.flashBlind * 1000 && blindFor < 6000, `${hs().blindMs} ms côté serveur • vu de nouveau ${blindFor} ms après la détection`);
+  await B.p.evaluate(() => (window as any).__duelzone.look(0, 0));
+  await sleep(200);
 
   /** A tire avec la Tornade dans une direction. */
   const fire = async (pitch: number, yaw: number) => {

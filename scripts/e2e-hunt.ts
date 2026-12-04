@@ -92,6 +92,8 @@ try {
   const centerB = (await until(async () => { const t = await text(B, '.center-msg'); return t.includes('CACHE-TOI') ? t : null; }, 3000)) ?? (await text(B, '.center-msg'));
   check('B est à quatre pattes : regard bas, pas d’arme en main, « CACHE-TOI »', !!ib0 && ib0.eyeY < 1 && ib0.viewModelVisible === false && centerB.includes('CACHE-TOI'), `œil ${ib0?.eyeY?.toFixed(2)} m • ${centerB}`);
   await B.p.screenshot({ path: `${SHOTS}/17-chasse-proie.png` });
+  // La cachette ne dure que 3 s : on la prolonge pour laisser au navigateur (lent) le temps d'appuyer.
+  if (arena.hunt!.step === 'hide') room.phaseEndsAt += 4000;
   const x0 = pb.sim.x;
   const xA = pa.sim.x;
   const aFrozen = pa.sim.frozen && arena.hunt!.step === 'hide';

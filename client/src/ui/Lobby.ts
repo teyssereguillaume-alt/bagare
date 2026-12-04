@@ -204,7 +204,7 @@ export class Lobby {
     this.gearNote.textContent = hunt
       ? 'Mode Chasse : ni atout de classe, ni grenade, ni trousse de soin. L’arène choisie habille le terrain de chasse (deux enclos face à face).'
       : hide
-        ? `Cache-cache : ni atout de classe, ni grenade, ni trousse. Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
+        ? `Cache-cache : ni atout de classe, ni grenade, ni trousse (seulement la flashbang du joueur caché, touche G). Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
         : `Chaque joueur a aussi ${GRENADE.perMatch} grenade${GRENADE.perMatch > 1 ? 's' : ''} pour tout le match [G], et des trousses de soin apparaissent à des endroits aléatoires.`;
     const myCls = s.players[s.you]?.cls;
     for (const [id, card] of this.classCards) {

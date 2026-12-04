@@ -21,6 +21,7 @@ export class GearVisuals {
   private readonly shields: THREE.Group[] = [];
   private readonly medkitProto: THREE.Group;
   private readonly grenadeProto: THREE.Group;
+  private readonly flashProto: THREE.Group;
   private time = 0;
   /** Roi de la colline : anneau au sol, paroi lumineuse et colonne. */
   private readonly zone: THREE.Group;
@@ -52,6 +53,7 @@ export class GearVisuals {
     this.zone.visible = false;
     this.group.add(this.zone);
     this.grenadeProto = buildGrenade();
+    this.flashProto = buildFlashbang();
     for (let i = 0; i < 2; i++) {
       const g = new THREE.Group();
       const fill = new THREE.Mesh(
@@ -108,7 +110,7 @@ export class GearVisuals {
       seen.add(p.id);
       let g = this.grenades.get(p.id);
       if (!g) {
-        const group = this.grenadeProto.clone();
+        const group = (p.fl ? this.flashProto : this.grenadeProto).clone();
         const light = group.getObjectByName('light') as THREE.Mesh;
         g = { group, light, born: this.time };
         this.group.add(group);
@@ -252,6 +254,22 @@ function buildMedkit(): THREE.Group {
 }
 
 /** Grenade cartoon : boule verte, cuillère et voyant rouge clignotant. */
+/** Flashbang du cache-cache : cylindre argenté, voyant blanc. */
+function buildFlashbang(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.22, 14), toon(0xdfe6ee));
+  const outline = new THREE.Mesh(body.geometry, outlineMaterial());
+  outline.scale.setScalar(1.12);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.05, 14), toon(0x4cc9f0));
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.05, 10), toon(0x3d405b));
+  cap.position.y = 0.135;
+  const light = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  light.position.set(0, 0.17, 0);
+  light.name = 'light';
+  g.add(body, outline, band, cap, light);
+  return g;
+}
+
 function buildGrenade(): THREE.Group {
   const g = new THREE.Group();
   const body = new THREE.Mesh(new THREE.SphereGeometry(GRENADE.radius * 1.15, 14, 10), toon(0x55803a));

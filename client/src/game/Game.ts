@@ -27,6 +27,7 @@ import {
   type ExplosionEvent,
   type GearSnap,
   type HideSeekSnap,
+  type FlashEvent,
   type HintEvent,
   type PickupEvent,
   type PingEvent,
@@ -72,6 +73,8 @@ const OTHER: Record<PlayerSlot, PlayerSlot> = { 0: 1, 1: 0 };
 const CLASS_COLOR: Record<ClassId, number> = { stealth: 0x8e5cf7, support: 0x22c7b8, action: 0xff6b35 };
 /** Durée pendant laquelle le lancer de grenade local est affiché avant confirmation. */
 const GRENADE_OPTIMISTIC_MS = 800;
+/** Durée d'affichage de la flèche de l'indice (cache-cache), en ms. */
+const HINT_ARROW_MS = 4000;
 const v3 = (a: Vec3 | number[]) => new THREE.Vector3(a[0], a[1], a[2]);
 
 /** Lumière d'ambiance (ciel, sol, intensité) selon le style de l'arène. */
@@ -154,6 +157,15 @@ export class Game {
   private hsStepT = 0;
   /** Caméra à la troisième personne (joueur déguisé). */
   private thirdPerson = false;
+  /** Cache-cache : direction du dernier indice reçu (chercheur), et fin d'affichage de la flèche. */
+  private lastHintDir: number | null = null;
+  private hintUntil = 0;
+  private readonly hintCenter = new THREE.Vector3();
+  /** Cache-cache : fin de l'aveuglement (horloge locale, ms) et durée totale (ms). */
+  private flashEnd = 0;
+  private flashDur = 0;
+  /** Flashbangs éclatées (diagnostic). */
+  private flashes = 0;
 
   private constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -447,6 +459,8 @@ export class Game {
         this.effects.clear();
         this.gear.clear();
         this.hideSeekVis.clear();
+        this.lastHintDir = null;
+        this.flashEnd = 0;
         this.hs = null;
         this.grenadeOptimistic = null;
         this.remoteProjectiles.clear();
@@ -525,6 +539,14 @@ export class Game {
     this.respawnAt = s.ra;
     this.hunt = s.hunt;
     this.hs = s.hs;
+    // Aveuglement du chercheur : l'instantané fait foi (reconnexion, fin de manche).
+    if (s.hs && s.hs.sk === this.mySlot) {
+      const now = performance.now();
+      if (s.hs.bl > 0) {
+        this.flashEnd = now + s.hs.bl * 1000;
+        this.flashDur = s.hs.bd * 1000;
+      } else if (this.flashEnd > now) this.flashEnd = now;
+    }
     if (this.huntVisual) {
       const fresh = this.huntVisual.setServerHoles(s.hunt?.h ?? []);
       // Éclats de bois pour les trous que la prédiction locale n'a pas déjà montrés.
@@ -708,13 +730,72 @@ export class Game {
     if (ev.at && !mine) this.effects.playerHit(v3(ev.at), ev.part === 'head');
   }
 
-  /** Cache-cache : une onde part de la cachette du joueur caché. */
+  /**
+   * Cache-cache : indice. Le chercheur ne reçoit qu'une direction (lacet vers
+   * le joueur caché, au moment de l'indice) : des arcs d'onde arrivent de ce
+   * côté et une flèche autour du viseur l'indique quelques secondes. Ni la
+   * position ni la distance ne sont transmises. Le joueur caché voit une
+   * petite onde partir de ses pieds.
+   */
   onHint(ev: HintEvent): void {
     if (this.mode !== 'match') return;
-    this.hideSeekVis.hint(ev.pos);
-    this.audio.hintWave({ x: ev.pos[0], y: ev.pos[1] + 1, z: ev.pos[2] });
+    const st = this.local.state;
+    if (ev.dir !== null) {
+      this.lastHintDir = ev.dir;
+      this.hintUntil = performance.now() + HINT_ARROW_MS;
+      this.hideSeekVis.hintDirection(ev.dir);
+      // Son stéréo venant de cette direction (à distance fixe : il ne dit rien de la distance).
+      this.audio.hintWave({ x: st.x - Math.sin(ev.dir) * 10, y: st.y, z: st.z - Math.cos(ev.dir) * 10 });
+      this.hud.showNotice('📡 Indice : l’onde arrive de cette direction !', false, 2600);
+    } else {
+      this.hideSeekVis.pulse([st.x, st.y - CENTER_TO_FEET, st.z]);
+      this.audio.hintWave(null);
+      this.hud.showNotice('📡 Une onde vient d’indiquer ta direction au chercheur !', true, 2600);
+    }
+  }
+
+  /** Cache-cache : une flashbang du joueur caché vient d'éclater. */
+  onFlash(ev: FlashEvent): void {
+    if (this.mode !== 'match') return;
+    this.flashes++;
+    const pos = v3(ev.pos);
+    this.effects.flashBang(pos);
+    this.audio.flashBang({ x: pos.x, y: pos.y, z: pos.z });
     const seeker = this.hs?.sk === this.mySlot;
-    this.hud.showNotice(seeker ? '📡 Indice : une onde trahit la cachette !' : '📡 Une onde vient de trahir ta cachette !', !seeker, 2200);
+    if (seeker && ev.blinded) {
+      this.flashEnd = performance.now() + ev.dur * 1000;
+      this.flashDur = ev.dur * 1000;
+      this.audio.tinnitus(ev.dur);
+      this.cam.shake(0.5);
+      this.hud.showNotice('💥 Flashbang ! Tu es aveuglé…', true, 2600);
+    } else if (seeker) {
+      this.hud.showNotice('Flashbang : tu n’as pas vu l’éclair', false, 2000);
+    } else if (ev.blinded) {
+      this.hud.showNotice(`💥 Chercheur aveuglé ${HIDESEEK.flashBlind} s : change de cachette !`, false, 2600);
+    } else {
+      this.hud.showNotice('Raté : le chercheur n’a pas vu l’éclair', true, 2200);
+    }
+  }
+
+  /** Écran blanc du chercheur aveuglé, avec un fondu à la fin. */
+  private updateFlashed(): void {
+    const left = this.flashEnd - performance.now();
+    if (this.mode !== 'match' || left <= 0 || !this.hs || this.hs.sk !== this.mySlot) {
+      this.hud.setFlashed(0);
+      return;
+    }
+    const fade = Math.max(1, this.flashDur * HIDESEEK.flashFade);
+    this.hud.setFlashed(left >= fade ? 1 : left / fade);
+  }
+
+  /** Flèche de l'indice : suit la caméra tant qu'elle est affichée. */
+  private updateHintArrow(): void {
+    if (this.mode !== 'match' || this.lastHintDir === null || performance.now() > this.hintUntil) {
+      if (this.hud.hintArrowShown) this.hud.setHintArrow(null);
+      return;
+    }
+    const rel = this.cam.yaw - this.lastHintDir;
+    this.hud.setHintArrow(Math.atan2(Math.sin(rel), Math.cos(rel)));
   }
 
   /** Cache-cache : nuage de fumée quand un déguisement change. */
@@ -864,7 +945,9 @@ export class Game {
     if (this.mode === 'menu') this.frameMenu(dt);
     else this.frameMatch(dt);
     this.mapVisual?.update(dt, this.time);
-    this.hideSeekVis.update(dt);
+    this.hideSeekVis.update(dt, this.hintCenter.set(this.local.state.x, this.local.state.y - CENTER_TO_FEET, this.local.state.z));
+    this.updateHintArrow();
+    this.updateFlashed();
     this.effects.update(dt, this.cam.camera);
     this.gear.update(dt);
     this.render();
@@ -988,8 +1071,10 @@ export class Game {
       const disguised = os !== null && os.d !== undefined && (os.f & SNAP_FLAG.alive) !== 0;
       this.players[otherSlot].avatar.root.visible = !invisible && !disguised;
       if (os && os.d !== undefined) {
+        // Pas de « pouf » si l'objet n'était pas affiché (yeux bandés, aveuglé) : il trahirait la cachette.
+        const wasShown = this.hideSeekVis.isVisible(otherSlot);
         const changed = this.hideSeekVis.place(otherSlot, os.d, os.x, os.y - CENTER_TO_FEET, os.z, os.yaw, disguised && !invisible);
-        if (changed && disguised && !invisible) this.disguisePuff(os.x, os.y - CENTER_TO_FEET, os.z, false);
+        if (changed && wasShown && disguised && !invisible) this.disguisePuff(os.x, os.y - CENTER_TO_FEET, os.z, false);
       } else this.hideSeekVis.hide(otherSlot);
       if (res.footstep && os && !invisible) this.audio.footstep({ x: os.x, y: os.y, z: os.z }, (os.f & SNAP_FLAG.sprinting) !== 0);
       const armored = os !== null && (os.f & SNAP_FLAG.armored) !== 0 && (os.f & SNAP_FLAG.alive) !== 0;
@@ -1103,6 +1188,15 @@ export class Game {
   private onLocalGrenadeKey(): void {
     const st = this.local.state;
     const phase = this.room?.phase;
+    const hs = this.hs;
+    if (hs) {
+      // Cache-cache : seule la flashbang du joueur caché (pendant la recherche).
+      if (hs.sk === this.mySlot || !st.alive || phase !== 'playing') return;
+      if (hs.st !== 'seek') this.hud.showNotice('La flashbang sert pendant la recherche', false, 1400);
+      else if (hs.fc > 0) this.hud.showNotice(`Flashbang en recharge : ${Math.ceil(hs.fc)} s`, false, 1400);
+      else this.audio.grenadeThrow(null);
+      return;
+    }
     const g = this.myGear;
     if (!g || !st.alive || st.frozen || (phase !== 'playing' && phase !== 'sudden')) return;
     const left = this.grenadeOptimistic ? this.grenadeOptimistic[0] : g.g;
@@ -1144,7 +1238,8 @@ export class Game {
         const def = hs.d >= 0 ? disguisesFor(this.map)[hs.d] : undefined;
         const btn = hs.cd > 0 ? `E dans ${Math.ceil(hs.cd)} s` : 'E : CHANGER D’OBJET';
         const tail = hs.st === 'hide' ? `cache-toi ! ${left} s` : `onde dans ${hint} s`;
-        this.hud.setModeInfo(`🫥 Tu es ${def?.name ?? 'un objet'} • ${btn} • ${tail}`, hs.st === 'hide' ? 'alert' : 'foe');
+        const flash = hs.st === 'hide' ? '' : hs.fc > 0 ? ` • G dans ${Math.ceil(hs.fc)} s` : ' • G : FLASH';
+        this.hud.setModeInfo(`🫥 Tu es ${def?.name ?? 'un objet'} • ${btn}${flash} • ${tail}`, hs.st === 'hide' ? 'alert' : 'foe');
       }
       return;
     }
@@ -1281,7 +1376,7 @@ export class Game {
         } else if (seeker) {
           this.hud.setCenter('CHERCHE !', `Tire sur l’objet suspect (raté : −${HIDESEEK.missPenalty} PV)`, since < 300);
         } else {
-          this.hud.setCenter('IL TE CHERCHE !', `Ne bouge plus ! Une onde part toutes les ${HIDESEEK.hintEvery} s`, since < 300);
+          this.hud.setCenter('IL TE CHERCHE !', `Une onde part toutes les ${HIDESEEK.hintEvery} s • G : flashbang (aveugle ${HIDESEEK.flashBlind} s)`, since < 300);
         }
         return;
       }
@@ -1505,6 +1600,11 @@ export class Game {
       disguiseIndex: [this.hideSeekVis.indexOf(0), this.hideSeekVis.indexOf(1)],
       waves: this.hideSeekVis.waveCount,
       activeWaves: this.hideSeekVis.activeWaves,
+      lastHintDir: this.lastHintDir,
+      flashed: this.hud.flashedAlpha,
+      flashes: this.flashes,
+      flashCooldown: this.hs?.fc ?? null,
+      hintArrow: this.hud.hintArrowShown,
       thirdPerson: this.thirdPerson,
       camPos: this.cam.camera.position.toArray(),
       blindfold: this.hud.blindfolded,

@@ -221,6 +221,7 @@ export class Effects {
     b.radius = radius;
     b.life = 0.55;
     b.sphere.visible = b.ring.visible = true;
+    this.tintBurst(b, 0xffa630, 0xff6b00);
     const v = new THREE.Vector3();
     const n = Math.round(40 * this.particleScale) + 6;
     for (let i = 0; i < n; i++) {
@@ -235,6 +236,31 @@ export class Effects {
     }
     this.popup(pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 'BOUM!', 1.8);
     this.lightFlash(pos, 4, 0.18);
+  }
+
+  private tintBurst(b: Burst, color: number, emissive: number): void {
+    const m = b.sphere.material as THREE.MeshToonMaterial;
+    m.color.setHex(color);
+    m.emissive.setHex(emissive);
+  }
+
+  /** Cache-cache : éclair blanc de la flashbang (pas de dégâts). */
+  flashBang(pos: THREE.Vector3): void {
+    const b = this.bursts[this.burstIdx++ % this.bursts.length]!;
+    b.sphere.position.copy(pos);
+    b.ring.position.copy(pos);
+    b.radius = 2.4;
+    b.life = 0.55;
+    b.sphere.visible = b.ring.visible = true;
+    this.tintBurst(b, 0xffffff, 0xffffff);
+    const v = new THREE.Vector3();
+    const n = Math.round(30 * this.particleScale) + 6;
+    for (let i = 0; i < n; i++) {
+      this.randomDir(v, 5 + Math.random() * 6);
+      this.spawn(pos, v, 0.3 + Math.random() * 0.3, 0.06 + Math.random() * 0.05, 0xffffff, 0, 2);
+    }
+    this.popup(pos.clone().add(new THREE.Vector3(0, 0.6, 0)), 'FLASH!', 1.6);
+    this.lightFlash(pos, 9, 0.35);
   }
 
   /** Traçante entre deux points. */

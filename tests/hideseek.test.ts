@@ -1,7 +1,7 @@
 /**
  * Mode Cache-cache : catalogue des déguisements, hitbox du déguisement,
  * manche (cachette puis recherche), indices, bouton de déguisement, tirs
- * ratés pénalisés, échange des rôles et victoire.
+ * ratés pénalisés, flashbang, échange des rôles et victoire.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { CENTER_TO_FEET, SIM_DT } from '@shared/constants/game';
@@ -14,7 +14,7 @@ import type { Vec3 } from '@shared/sim/hitbox';
 import { initPhysics, PhysicsWorld } from '@shared/sim/physicsWorld';
 import { createSimState } from '@shared/sim/state';
 import { stepPlayer } from '@shared/sim/step';
-import { KEY, SNAP_FLAG, type HintEvent, type InputCmd, type RoomStateDTO, type Snapshot } from '@shared/types/protocol';
+import { KEY, SNAP_FLAG, type FlashEvent, type HintEvent, type InputCmd, type RoomStateDTO, type Snapshot } from '@shared/types/protocol';
 import { eyePosition } from '../server/src/game/Combat';
 import { Room, type MemberSocket } from '../server/src/rooms/Room';
 
@@ -32,6 +32,7 @@ function setup(mapId = 'toy-factory') {
   const states: (RoomStateDTO | null)[] = [null, null];
   const snaps: (Snapshot | null)[] = [null, null];
   const hints: HintEvent[][] = [[], []];
+  const flashes: FlashEvent[][] = [[], []];
   for (const slot of [0, 1] as const) {
     room.addMember(`jeton-${slot}`, slot === 0 ? 'Alice' : 'Bob', {
       id: `s${slot}`,
@@ -39,6 +40,7 @@ function setup(mapId = 'toy-factory') {
         if (ev === 'room:state') states[slot] = payload as RoomStateDTO;
         if (ev === 'snap') snaps[slot] = payload as Snapshot;
         if (ev === 'hint') hints[slot]!.push(payload as HintEvent);
+        if (ev === 'flash') flashes[slot]!.push(payload as FlashEvent);
         return true;
       }) as MemberSocket['emit'],
     }, now);
@@ -103,7 +105,7 @@ function setup(mapId = 'toy-factory') {
     tick(slot === 0 ? [{ k }, null] : [null, { k }]);
     tick(slot === 0 ? [{ k: 0 }, null] : [null, { k: 0 }]);
   };
-  return { room, arena, states, snaps, hints, tick, until, hs, seeker, hider, toSeek, faceOff, disguisePoint, anglesTo, shoot, press, get now() { return now; } };
+  return { room, arena, states, snaps, hints, flashes, tick, until, hs, seeker, hider, toSeek, faceOff, disguisePoint, anglesTo, shoot, press, get now() { return now; } };
 }
 
 describe('déguisements', () => {
@@ -216,7 +218,7 @@ describe('mode Cache-cache', () => {
     expect(b.sim.mag).toEqual(mag);
   });
 
-  it('recherche : 3 minutes, la position est envoyée, une onde part du joueur caché toutes les 20 s', () => {
+  it('recherche : 3 minutes, toutes les 20 s une onde donne au chercheur la direction (pas la position) du joueur caché', () => {
     const t = setup();
     expect(t.toSeek(1)).toBe(true);
     const [a, b] = t.arena().players;
@@ -227,14 +229,18 @@ describe('mode Cache-cache', () => {
     expect(seen.f & SNAP_FLAG.hidden).toBe(0);
     expect(seen.d).toBe(t.hs().disguise);
     expect(t.hints[0]).toHaveLength(0);
-    // 20 s (accélérées) plus tard : premier indice chez les deux joueurs, à la position du joueur caché.
+    // 20 s (accélérées) plus tard : premier indice chez les deux joueurs.
     expect(t.until(() => t.hints[0]!.length === 1, 3)).toBe(true);
     expect(t.hints[1]).toHaveLength(1);
     const h = t.hints[0]![0]!;
     expect(h.n).toBe(1);
-    expect(h.pos[0]).toBeCloseTo(b.sim.x, 1);
-    expect(h.pos[1]).toBeCloseTo(b.sim.y - CENTER_TO_FEET, 1);
-    expect(h.pos[2]).toBeCloseTo(b.sim.z, 1);
+    // Chercheur : seulement le lacet vers le joueur caché, ni position ni distance.
+    expect(Object.keys(h).sort()).toEqual(['dir', 'n']);
+    const want = Math.atan2(-(b.sim.x - a.sim.x), -(b.sim.z - a.sim.z));
+    expect(h.dir).not.toBeNull();
+    expect(Math.abs(Math.atan2(Math.sin(h.dir! - want), Math.cos(h.dir! - want)))).toBeLessThan(0.01);
+    // Le joueur caché sait juste qu'un indice a été donné.
+    expect(t.hints[1]![0]).toEqual({ n: 1, dir: null });
     expect(t.until(() => t.hints[0]!.length === 2, 3)).toBe(true);
     const gap = HIDESEEK.hintEvery * 1000 * TIME_SCALE;
     expect(t.snaps[0]!.hs!.nh - t.now).toBeGreaterThan(gap * 0.8);
@@ -368,5 +374,111 @@ describe('mode Cache-cache', () => {
     t.tick();
     expect(t.arena().players[0].sim.frozen).toBe(false);
     expect(t.arena().players[1].sim.stance).toBe(STANCE.prop);
+  });
+});
+
+describe('Cache-cache : flashbang', () => {
+  /** Le joueur caché lance sa flashbang (touche G) vers le sol, 3 m devant lui, en direction du chercheur. */
+  const throwFlash = (t: ReturnType<typeof setup>) => {
+    const hd = t.hider();
+    const s = t.arena().players[hd].sim;
+    const sk = t.arena().players[t.seeker()].sim;
+    const yaw = Math.atan2(-(sk.x - s.x), -(sk.z - s.z));
+    const a = t.anglesTo(hd, [s.x - Math.sin(yaw) * 3, 0, s.z - Math.cos(yaw) * 3]);
+    const c = (k: number) => (hd === 0 ? [{ k, ...a }, null] : [null, { k, ...a }]) as [Partial<InputCmd> | null, Partial<InputCmd> | null];
+    t.tick(c(KEY.grenade));
+    t.tick(c(0));
+  };
+  const flashInFlight = (t: ReturnType<typeof setup>) => t.snaps[0]!.pr.filter((p) => p.fl === 1).length;
+
+  it('pas de flashbang pendant la cachette, ni pour le chercheur', () => {
+    const t = setup();
+    t.until(() => t.room.phase === 'playing');
+    expect(t.hs().step).toBe('hide');
+    throwFlash(t);
+    expect(flashInFlight(t)).toBe(0);
+    t.toSeek(1);
+    t.press(t.seeker(), KEY.grenade);
+    t.tick();
+    expect(t.snaps[0]!.pr).toHaveLength(0);
+  });
+
+  it('G : la flashbang aveugle 4 s le chercheur qui voit l’éclair ; sa position ne lui est plus envoyée ; recharge de 15 s', () => {
+    const t = setup();
+    t.toSeek(1);
+    t.faceOff();
+    const hd = t.arena().players[t.hider()].sim;
+    throwFlash(t);
+    expect(flashInFlight(t)).toBe(1);
+    expect(t.snaps[1]!.hs!.fc).toBeCloseTo(HIDESEEK.flashCooldown, 0);
+    expect(t.snaps[0]!.hs!.fc).toBe(0); // la recharge n'est envoyée qu'au joueur caché
+    // Une deuxième pression pendant la recharge : rien.
+    throwFlash(t);
+    expect(flashInFlight(t)).toBe(1);
+    expect(t.until(() => t.flashes[0]!.length > 0, 3)).toBe(true);
+    const ev = t.flashes[0]![0]!;
+    expect(t.flashes[1]).toHaveLength(1);
+    expect(ev.blinded).toBe(true);
+    expect(ev.dur).toBeCloseTo((HIDESEEK.flashBlind * TIME_SCALE), 3);
+    expect(t.arena().seekerBlind()).toBe(true);
+    expect(t.arena().players[t.hider()].sim.alive).toBe(true); // aucun dégât
+    expect(t.arena().players[t.seeker()].hp).toBe(100);
+    // Le joueur caché se déplace : le chercheur garde la dernière image (ni position, ni objet).
+    const seen = { x: hd.x, z: hd.z };
+    Object.assign(hd, { x: hd.x + 3, z: hd.z - 2 });
+    t.tick();
+    const other = t.snaps[0]!.players[t.hider()]!;
+    expect(other.f & SNAP_FLAG.hidden).not.toBe(0);
+    expect(other.d).toBeUndefined();
+    expect(other.x).toBeCloseTo(seen.x, 3);
+    expect(other.z).toBeCloseTo(seen.z, 3);
+    expect(t.snaps[0]!.hs!.bl).toBeGreaterThan(0);
+    expect(t.snaps[0]!.hs!.bd).toBeCloseTo(HIDESEEK.flashBlind * TIME_SCALE, 3);
+    // Le joueur caché, lui, voit tout normalement.
+    expect(t.snaps[1]!.players[t.hider()]!.x).toBeCloseTo(hd.x, 3);
+    // Fin de l'aveuglement (le fondu final rend la vue) : la vraie position revient.
+    expect(t.until(() => !t.arena().seekerBlind(), 1)).toBe(true);
+    t.tick();
+    const back = t.snaps[0]!.players[t.hider()]!;
+    expect(back.f & SNAP_FLAG.hidden).toBe(0);
+    expect(back.x).toBeCloseTo(hd.x, 3);
+    expect(back.d).toBe(t.hs().disguise);
+    // Recharge terminée : une nouvelle flashbang part.
+    expect(t.until(() => t.snaps[1]!.hs!.fc === 0, 2)).toBe(true);
+    throwFlash(t);
+    expect(flashInFlight(t)).toBe(1);
+  });
+
+  it('pas d’aveuglement si un mur cache l’éclair ou s’il est trop loin', () => {
+    const t = setup();
+    t.toSeek(1);
+    t.faceOff();
+    const a = t.arena();
+    const eye = eyePosition(a.players[t.seeker()].sim);
+    // Un point proche que le chercheur ne voit pas (derrière un décor).
+    let hidden: Vec3 | null = null;
+    for (let r = 2; r <= 12 && !hidden; r += 0.5) {
+      for (let k = 0; k < 32 && !hidden; k++) {
+        const c: Vec3 = [eye[0] + Math.cos((k / 32) * 2 * Math.PI) * r, 0.4, eye[2] + Math.sin((k / 32) * 2 * Math.PI) * r];
+        if (!a.physics.lineOfSight(c, eye)) hidden = c;
+      }
+    }
+    expect(hidden).not.toBeNull();
+    (a as unknown as { flashBang(c: Vec3): void }).flashBang(hidden!);
+    expect(t.flashes[0]!.at(-1)!.blinded).toBe(false);
+    expect(a.seekerBlind()).toBe(false);
+    // Trop loin (en vue, mais au-delà de la portée).
+    let far: Vec3 | null = null;
+    for (let k = 0; k < 64 && !far; k++) {
+      const c: Vec3 = [eye[0] + Math.cos((k / 64) * 2 * Math.PI) * (HIDESEEK.flashRange + 1), eye[1], eye[2] + Math.sin((k / 64) * 2 * Math.PI) * (HIDESEEK.flashRange + 1)];
+      if (a.physics.lineOfSight(c, eye)) far = c;
+    }
+    expect(far).not.toBeNull();
+    (a as unknown as { flashBang(c: Vec3): void }).flashBang(far!);
+    expect(t.flashes[0]!.at(-1)!.blinded).toBe(false);
+    // À portée et en vue : aveuglé.
+    (a as unknown as { flashBang(c: Vec3): void }).flashBang([eye[0], eye[1] + 3, eye[2]]);
+    expect(t.flashes[0]!.at(-1)!.blinded).toBe(true);
+    expect(a.seekerBlind()).toBe(true);
   });
 });

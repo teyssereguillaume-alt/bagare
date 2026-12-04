@@ -202,9 +202,20 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
      tir qui ne touche pas le joueur caché lui coûte **4 PV** : on ne peut pas arroser
      tous les décors.
   - Bouton **E** du joueur caché : nouvel objet au hasard, puis **30 s de recharge**.
-  - **Indice toutes les 20 s** : une petite onde (anneaux lumineux visibles à travers
-    les murs, avec un « bip » venant de la cachette) part du joueur caché. Les deux
-    joueurs la voient.
+  - **Indice toutes les 20 s** : une onde indique au chercheur la **direction** du
+    joueur caché, pas sa position : des arcs lumineux arrivent vers lui de ce côté,
+    une flèche « ONDE » autour du viseur pointe dans cette direction pendant 4 s (elle
+    suit la caméra) et un « bip » vient du même côté. Aucune distance n'est donnée.
+    Le joueur caché voit une petite onde partir de ses pieds : il sait que le
+    chercheur vient de recevoir sa direction.
+  - **Flashbang** du joueur caché (touche **G**, pendant la recherche, **15 s de
+    recharge**) : elle se lance comme une grenade et éclate au bout de 1,2 s. Si le
+    chercheur voit l'éclair (pas de mur entre eux, à moins de 30 m), il est
+    **aveuglé 4 s** : écran blanc, sifflement dans les oreilles, la vue revient en
+    fondu à la fin. Pendant ce temps, le serveur ne lui envoie plus la position du
+    joueur caché, qui peut changer de cachette. Elle ne fait pas de dégâts et
+    n'aveugle jamais celui qui la lance. Attention : le chercheur voit la flashbang
+    arriver, donc d'où elle vient.
   - Le chercheur gagne la manche s'il élimine le joueur caché ; le joueur caché la
     gagne s'il tient 3 minutes, ou si le chercheur épuise sa vie en tirs ratés.
   - Premier à **3 manches**. Comme en chasse, chacun cherche autant de fois que
@@ -287,7 +298,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**104 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**107 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -339,16 +350,20 @@ Socket.IO à un vrai serveur :
   au chasseur puis visible par un trou, la proie ne peut pas tirer, temps écoulé,
   règle de victoire et dernière chance, match nul après 40 tours, pause pendant un
   tour, aucun atout / grenade / trousse.
-- **Cache-cache** (`tests/hideseek.test.ts`, 14 tests) : catalogue de déguisements de
+- **Cache-cache** (`tests/hideseek.test.ts`, 17 tests) : catalogue de déguisements de
   chaque arène tiré de ses propres décors (identique client / serveur), hitbox de
   l'objet tournée avec le joueur, prédiction du client (déguisé : on bouge, on saute,
   on ne tire pas), yeux bandés du chercheur (gelé, cachette **jamais transmise**),
   pas de lance-roquettes ni de grenade, le joueur caché ne peut pas tirer, recherche
-  de 3 min, onde toutes les 20 s à la position du joueur caché, bouton E (nouvel
+  de 3 min, onde toutes les 20 s qui ne donne au chercheur que la direction du
+  joueur caché (ni position ni distance), bouton E (nouvel
   objet, recharge de 30 s, rien pour le chercheur), tir sur l'objet → manche gagnée
   et rôles échangés, tir raté → −4 PV puis manche perdue à bout de vie, 3 min tenues
   → manche gagnée par le joueur caché, règle de victoire par paires, victoire
-  anticipée, match nul après 10 manches, pause pendant la recherche.
+  anticipée, match nul après 10 manches, pause pendant la recherche ; flashbang
+  (refusée pendant la cachette et au chercheur, aveuglement de 4 s si l'éclair est
+  vu, position du joueur caché plus envoyée au chercheur aveuglé, recharge de 15 s,
+  pas d'aveuglement derrière un mur ni au-delà de 30 m).
 
 ### Test de bout en bout dans le navigateur (facultatif)
 
@@ -385,7 +400,11 @@ viser « à l'œil »). Captures `16` à `21`.
 mode synchronisé, chercheur aux yeux bandés qui ne reçoit pas la cachette, joueur
 caché déguisé et vu à la troisième personne, touche E (nouvel objet, recharge
 refusée), déplacement déguisé, le chercheur voit l'objet (et pas le personnage), onde
-de l'indice chez les deux joueurs, tir raté (−4 PV), tir sur l'objet (manche gagnée,
+de l'indice (le chercheur reçoit la bonne direction, la flèche est à droite quand B
+est à sa droite, puis disparaît ; le joueur caché ne reçoit rien), flashbang lancée
+par B avec la touche G (A voit un écran blanc et ne reçoit plus l'objet de B, la
+recharge s'affiche chez B, A voit de nouveau après 4 s), tir raté (−4 PV), tir sur
+l'objet (manche gagnée,
 « Cachette trouvée »), manche 2 aux rôles échangés tenue jusqu'au bout du temps, puis
 victoire 3-0. Pour ne pas attendre 20 s et 3 min, les échéances sont avancées côté
 serveur, et les joueurs sont placés face à face pour le tir. Captures `22` à `28`.
@@ -606,7 +625,11 @@ duel-zone/
   serveur. Pendant les 20 s de cachette, la position du joueur caché n'est pas
   envoyée au chercheur (un client modifié ne peut pas enlever le bandeau pour
   regarder où il va), et le chercheur ne reçoit le déguisement que lorsqu'il doit le
-  dessiner.
+  dessiner. Les indices ne contiennent qu'un angle (la direction) : ni la position
+  ni la distance du joueur caché ne sont envoyées. Quand la flashbang aveugle le
+  chercheur, le serveur ne lui envoie plus la position du joueur caché (seulement
+  la dernière vue) : un client modifié ne peut pas enlever l'écran blanc pour le
+  suivre.
 - **Aucun secret** dans le code : tout passe par des variables d'environnement.
 
 ## 12. Ajouter une carte ou une arme
@@ -646,7 +669,8 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   ne passe pas sous une table même déguisé en canard) ; l'objet tourne avec son
   regard ; ses pas restent audibles. Les grands décors (arbres, fusées) sont réduits
   pour tenir dans 2 m de large et 4,6 m de haut. L'équilibre (20 s, 3 min, 4 PV par
-  tir raté, onde toutes les 20 s) n'a été testé que par des robots.
+  tir raté, onde toutes les 20 s, flashbang de 4 s toutes les 15 s) n'a été testé
+  que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

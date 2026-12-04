@@ -160,7 +160,7 @@ export const MODES: readonly ModeConfig[] = [
     ...BASE,
     id: 'hideseek',
     name: 'Cache-cache',
-    description: `L’un se déguise en objet de l’arène (E : nouveau déguisement toutes les ${HIDESEEK.disguiseCooldown} s), l’autre a ${HIDESEEK.seekTime / 60} min pour le trouver et lui tirer dessus. Une onde trahit la cachette toutes les ${HIDESEEK.hintEvery} s. Rôles échangés à chaque manche, premier à ${HIDESEEK.target}.`,
+    description: `L’un se déguise en objet de l’arène (E : nouveau déguisement toutes les ${HIDESEEK.disguiseCooldown} s), l’autre a ${HIDESEEK.seekTime / 60} min pour le trouver et lui tirer dessus. Toutes les ${HIDESEEK.hintEvery} s, une onde donne sa direction au chercheur ; G : flashbang qui aveugle le chercheur ${HIDESEEK.flashBlind} s (recharge ${HIDESEEK.flashCooldown} s). Rôles échangés à chaque manche, premier à ${HIDESEEK.target}.`,
     kind: 'rounds',
     target: HIDESEEK.target,
     scoreUnit: 'manches',

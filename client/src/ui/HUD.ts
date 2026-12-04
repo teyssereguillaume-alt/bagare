@@ -76,6 +76,10 @@ export class HUD {
   private readonly clickToPlay: HTMLDivElement;
   private readonly dmgLayer: HTMLDivElement;
   private readonly pingDir: HTMLDivElement;
+  private readonly hintArrow: HTMLDivElement;
+  /** Cache-cache : écran blanc du chercheur aveuglé par la flashbang. */
+  private readonly flashed: HTMLDivElement;
+  private flashAlpha = 0;
   private readonly overlay: HTMLDivElement;
   private readonly healFlash: HTMLDivElement;
   private readonly ability: HTMLDivElement;
@@ -137,6 +141,7 @@ export class HUD {
     this.blindCount = h('div', { class: 'bf-count' });
     this.blindText = h('div', { class: 'bf-text' });
     this.blindfold = h('div', { class: 'blindfold hidden' }, h('div', { class: 'bf-icon' }, '🙈'), h('div', { class: 'bf-title' }, 'YEUX BANDÉS'), this.blindCount, this.blindText);
+    this.flashed = h('div', { class: 'flashed' }, h('div', { class: 'fl-title' }, 'AVEUGLÉ !'));
     this.killfeed = h('div', { class: 'killfeed' });
     this.notice = h('div', { class: 'notice hidden' });
     this.vignette = h('div', { class: 'vignette' });
@@ -146,6 +151,7 @@ export class HUD {
     this.clickToPlay = h('div', { class: 'click-to-play hidden' }, 'Clique pour reprendre le contrôle');
     this.dmgLayer = h('div', {});
     this.pingDir = h('div', { class: 'ping-dir' });
+    this.hintArrow = h('div', { class: 'hint-arrow hidden' }, h('i'), h('span', {}, 'ONDE'));
     this.modeInfo = h('div', { class: 'mode-info hidden' });
     this.zoneDist = h('span', { class: 'zm-dist' });
     this.zoneMarker = h('div', { class: 'zone-marker hidden' }, h('span', { class: 'zm-icon' }, '👑'), this.zoneDist);
@@ -167,12 +173,14 @@ export class HUD {
       this.vignette,
       this.dmgDir,
       this.pingDir,
+      this.hintArrow,
       this.dmgLayer,
       this.zoneMarker,
       this.crosshair,
       this.hitmarker,
       this.reloadBox,
       this.blindfold,
+      this.flashed,
       h('div', { class: 'hud-top' }, scoreBox(0, this.name0, this.sc0, this.conn0, this.pips0), this.timerBox, scoreBox(1, this.name1, this.sc1, this.conn1, this.pips1)),
       this.modeInfo,
       this.notice,
@@ -200,6 +208,19 @@ export class HUD {
     if (this.blindfold.classList.contains('hidden') === on) this.blindfold.classList.toggle('hidden', !on);
     if (on && this.blindCount.textContent !== count) this.blindCount.textContent = count;
     if (on && this.blindText.textContent !== text) this.blindText.textContent = text;
+  }
+
+  /** Écran blanc de la flashbang : 1 = aveuglé, 0 = rien. */
+  setFlashed(alpha: number): void {
+    const a = Math.round(Math.max(0, Math.min(1, alpha)) * 100) / 100;
+    if (a === this.flashAlpha) return;
+    this.flashAlpha = a;
+    this.flashed.style.opacity = String(a);
+    this.flashed.classList.toggle('on', a > 0);
+  }
+
+  get flashedAlpha(): number {
+    return this.flashAlpha;
   }
 
   get blindfolded(): boolean {
@@ -341,6 +362,20 @@ export class HUD {
     this.zoneDist.textContent = dist < 1 ? '' : `${Math.round(dist)} m`;
   }
 
+  /**
+   * Cache-cache : flèche de l'indice autour du viseur (angle relatif à la
+   * caméra, 0 = devant ; null : retirée). Elle ne donne qu'une direction.
+   */
+  setHintArrow(angle: number | null): void {
+    const on = angle !== null;
+    if (this.hintArrow.classList.contains('hidden') === on) this.hintArrow.classList.toggle('hidden', !on);
+    if (on) this.hintArrow.style.transform = `rotate(${angle.toFixed(3)}rad)`;
+  }
+
+  get hintArrowShown(): boolean {
+    return !this.hintArrow.classList.contains('hidden');
+  }
+
   /** Signal du radar sonore : flèche autour du viseur (angle relatif, 0 = devant). */
   ping(angle: number, kind: keyof typeof PING_COLORS): void {
     const i = h('i', { class: PING_COLORS[kind] });
@@ -420,6 +455,8 @@ export class HUD {
     this.killfeed.replaceChildren();
     this.dmgDir.replaceChildren();
     this.pingDir.replaceChildren();
+    this.setHintArrow(null);
+    this.setFlashed(0);
     this.healFlash.classList.remove('show');
     this.setModeInfo(null);
     this.setZoneMarker(null);

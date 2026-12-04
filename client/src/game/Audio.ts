@@ -253,6 +253,23 @@ export class AudioEngine {
     this.tone(out, t, 0.2, 'square', 60, 30, 0.3);
   }
 
+  /** Cache-cache : détonation sèche de la flashbang. */
+  flashBang(pos: Vec3 | null): void {
+    const out = this.spatial(pos, 1.4);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, 0.35, 1.5, 'highpass', 1800, 0.7, 600);
+    this.tone(out, t, 0.18, 'square', 220, 90, 0.5);
+  }
+
+  /** Chercheur aveuglé : sifflement aigu dans les oreilles, qui s'éteint. */
+  tinnitus(dur: number): void {
+    const out = this.spatial(null, 0.5);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, dur, 'sine', 3900, 3600, 0.22, 0.02);
+  }
+
   // ------------------------------------------------------------ Grenades, atouts, soins
   /** Lancer de grenade (sifflement + « clic » de la goupille). */
   grenadeThrow(pos: Vec3 | null): void {

@@ -1,5 +1,6 @@
 /**
- * Cache-cache : objets des joueurs déguisés et ondes des indices.
+ * Cache-cache : objets des joueurs déguisés et ondes des indices (direction
+ * du joueur caché pour le chercheur, petite onde autour du joueur caché).
  */
 import * as THREE from 'three';
 import { HIDESEEK } from '@shared/constants/hideseek';
@@ -10,10 +11,14 @@ import { buildDisguiseObject, type Quality } from './Maps';
 interface Wave {
   rings: THREE.Mesh[];
   t: number;
+  /** Géométrie propre à l'onde (arcs orientés), libérée à la fin. */
+  geo: THREE.BufferGeometry | null;
 }
 
 /** Durée d'une onde (s). */
-const WAVE_TIME = 2.2;
+const WAVE_TIME = 2.6;
+/** Ouverture des arcs de l'indice (rad). */
+const ARC = (70 * Math.PI) / 180;
 
 export class HideSeekVisuals {
   readonly group = new THREE.Group();
@@ -22,7 +27,6 @@ export class HideSeekVisuals {
   private readonly cache = new Map<number, THREE.Group>();
   private waves: Wave[] = [];
   private readonly ringGeo = new THREE.RingGeometry(0.86, 1, 48);
-  private readonly pillarGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 8, 1, true);
   private map: MapDef | null = null;
   private quality: Quality = 'medium';
   /** Nombre d'ondes reçues (diagnostic). */
@@ -101,47 +105,64 @@ export class HideSeekVisuals {
   }
 
   /**
-   * Indice : une petite onde (anneaux qui s'élargissent) part des pieds du
-   * joueur caché. Elle se voit à travers les murs pour indiquer la direction.
+   * Indice du chercheur : des arcs d'onde arrivent vers lui depuis la
+   * direction du joueur caché (lacet `dir`). Ils restent centrés sur le
+   * chercheur (qui peut bouger) et indiquent une direction, pas une position.
    */
-  hint(pos: [number, number, number]): void {
+  hintDirection(dir: number): void {
     this.waveCount++;
     const rings: THREE.Mesh[] = [];
+    // Arc de cylindre ouvert : la direction du lacet `dir` correspond à l'angle θ = dir + π.
+    const geo = new THREE.CylinderGeometry(1, 1, 1.4, 32, 1, true, dir + Math.PI - ARC / 2, ARC);
     for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x7df9ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+      const arc = new THREE.Mesh(geo, mat);
+      arc.renderOrder = 10;
+      arc.userData.delay = i * 0.4;
+      arc.userData.follow = true;
+      this.group.add(arc);
+      rings.push(arc);
+    }
+    this.waves.push({ rings, t: 0, geo });
+  }
+
+  /** Joueur caché : une onde part de ses pieds (il sait qu'un indice vient d'être donné). */
+  pulse(pos: [number, number, number]): void {
+    this.waveCount++;
+    const rings: THREE.Mesh[] = [];
+    for (let i = 0; i < 2; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0x7df9ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
       const ring = new THREE.Mesh(this.ringGeo, mat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(pos[0], pos[1] + 0.15 + i * 0.05, pos[2]);
+      ring.position.set(pos[0], pos[1] + 0.15, pos[2]);
       ring.renderOrder = 10;
       ring.userData.delay = i * 0.35;
+      ring.userData.grow = true;
       this.group.add(ring);
       rings.push(ring);
     }
-    const pillarMat = new THREE.MeshBasicMaterial({ color: 0x7df9ff, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false });
-    const pillar = new THREE.Mesh(this.pillarGeo, pillarMat);
-    pillar.scale.set(1, 3, 1);
-    pillar.position.set(pos[0], pos[1] + 1.5, pos[2]);
-    pillar.renderOrder = 10;
-    pillar.userData.delay = -1;
-    this.group.add(pillar);
-    rings.push(pillar);
-    this.waves.push({ rings, t: 0 });
+    this.waves.push({ rings, t: 0, geo: null });
   }
 
-  update(dt: number): void {
+  /** `center` : pieds du joueur local (les arcs de l'indice le suivent). */
+  update(dt: number, center: THREE.Vector3): void {
     for (const w of this.waves) {
       w.t += dt;
       for (const m of w.rings) {
         const mat = m.material as THREE.MeshBasicMaterial;
         const delay = m.userData.delay as number;
-        if (delay < 0) {
-          mat.opacity = Math.max(0, 0.6 * (1 - w.t / WAVE_TIME));
-          continue;
-        }
         const k = Math.max(0, Math.min(1, (w.t - delay) / (WAVE_TIME - 0.8)));
-        const r = 0.2 + k * HIDESEEK.hintRadius;
-        m.scale.set(r, r, 1);
-        mat.opacity = k <= 0 || k >= 1 ? 0 : 0.9 * (1 - k);
+        if (m.userData.grow) {
+          // Onde qui s'élargit autour du joueur caché.
+          const r = 0.2 + k * 2.5;
+          m.scale.set(r, r, 1);
+        } else {
+          // Arc qui arrive de loin vers le chercheur.
+          const r = HIDESEEK.hintRadius - k * (HIDESEEK.hintRadius - 1.2);
+          m.scale.set(r, 1, r);
+          m.position.set(center.x, center.y + 0.9, center.z);
+        }
+        mat.opacity = k <= 0 || k >= 1 ? 0 : 0.75 * Math.sin(k * Math.PI);
       }
     }
     const done = this.waves.filter((w) => w.t >= WAVE_TIME);
@@ -150,6 +171,7 @@ export class HideSeekVisuals {
         this.group.remove(m);
         (m.material as THREE.Material).dispose();
       }
+      w.geo?.dispose();
     }
     if (done.length) this.waves = this.waves.filter((w) => w.t < WAVE_TIME);
   }
@@ -161,7 +183,13 @@ export class HideSeekVisuals {
 
   clear(): void {
     for (const s of this.slots) s.root.visible = false;
-    for (const w of this.waves) for (const m of w.rings) this.group.remove(m);
+    for (const w of this.waves) {
+      for (const m of w.rings) {
+        this.group.remove(m);
+        (m.material as THREE.Material).dispose();
+      }
+      w.geo?.dispose();
+    }
     this.waves = [];
   }
 }

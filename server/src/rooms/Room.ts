@@ -2,7 +2,7 @@
  * Salle privée : gestion des membres, du lobby, des manches, du score, des
  * déconnexions et de la revanche. La simulation est déléguée à Arena.
  */
-import { CENTER_TO_FEET, COUNTDOWN_S, RECONNECT_GRACE_S, RESUME_DELAY_S, ROUND_END_S } from '@shared/constants/game';
+import { COUNTDOWN_S, RECONNECT_GRACE_S, RESUME_DELAY_S, ROUND_END_S } from '@shared/constants/game';
 import { DEFAULT_CLASS, getClass, isClassId, type ClassId } from '@shared/constants/classes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES } from '@shared/constants/hunt';
@@ -135,6 +135,7 @@ export class Room {
       ping: (to, ev) => this.sendTo(to, 'ping', ev),
       pickup: (ev) => this.broadcast('pickup', ev),
       huntShot: (r) => this.onHuntShot(r, this.lastTick),
+      flash: (ev) => this.broadcast('flash', ev),
     });
   }
 
@@ -449,16 +450,20 @@ export class Room {
     }
   }
 
-  /** Indices : une onde part du joueur caché toutes les 20 s de recherche. */
+  /** Indices : toutes les 20 s de recherche, une onde indique au chercheur la direction du joueur caché. */
   private updateHints(nowMs: number): void {
     const hs = this.arena.hideSeek;
     if (!hs || hs.step !== 'seek' || hs.nextHint <= 0 || nowMs < hs.nextHint) return;
     const h = this.arena.players[OTHER[hs.seeker]].sim;
+    const sk = this.arena.players[hs.seeker].sim;
     if (!h.alive) return;
     hs.hints++;
     // Prochain indice 20 s plus tard (sans rattrapage si le serveur a pris du retard).
     hs.nextHint = nowMs + HIDESEEK.hintEvery * 1000 * this.timeScale;
-    this.broadcast('hint', { pos: [h.x, h.y - CENTER_TO_FEET, h.z], n: hs.hints });
+    // Seule la direction est envoyée au chercheur : ni la position, ni la distance.
+    const dir = Math.round(Math.atan2(-(h.x - sk.x), -(h.z - sk.z)) * 1000) / 1000;
+    this.sendTo(hs.seeker, 'hint', { n: hs.hints, dir });
+    this.sendTo(OTHER[hs.seeker], 'hint', { n: hs.hints, dir: null });
   }
 
   /**

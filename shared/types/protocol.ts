@@ -146,6 +146,8 @@ export interface ProjectileSnap {
   vz: number;
   /** 1 : grenade (sinon roquette). */
   g?: 1;
+  /** 1 : flashbang du cache-cache (avec g = 1). */
+  fl?: 1;
 }
 
 /** État de l'atout et des grenades du destinataire. */
@@ -196,14 +198,34 @@ export interface HideSeekSnap {
   cd: number;
   /** Heure serveur du prochain indice (0 : aucun). */
   nh: number;
+  /** Recharge restante de la flashbang (s) ; envoyée au joueur caché seulement. */
+  fc: number;
+  /** Aveuglement du chercheur : temps restant et durée totale (s réelles ; 0 : pas aveuglé). */
+  bl: number;
+  bd: number;
 }
 
-/** Indice du cache-cache : une onde part de la position du joueur caché (diffusé aux deux joueurs). */
-export interface HintEvent {
-  /** Position des pieds du joueur caché. */
+/** Cache-cache : une flashbang vient d'éclater. */
+export interface FlashEvent {
   pos: [number, number, number];
+  /** Le chercheur a-t-il vu l'éclair (donc est-il aveuglé) ? */
+  blinded: boolean;
+  /** Durée de l'aveuglement (s réelles). */
+  dur: number;
+}
+
+/**
+ * Indice du cache-cache : une onde arrive vers le chercheur depuis la direction
+ * du joueur caché. Seule la direction est donnée (ni position, ni distance).
+ */
+export interface HintEvent {
   /** Numéro de l'indice dans la manche (à partir de 1). */
   n: number;
+  /**
+   * Chercheur : direction horizontale (lacet, même convention que la caméra)
+   * vers le joueur caché. Joueur caché : null (il est seulement prévenu).
+   */
+  dir: number | null;
 }
 
 /** Étape d'un tour de chasse. */
@@ -355,4 +377,5 @@ export interface ServerToClientEvents {
   notice: (payload: { message: string }) => void;
   hunt: (ev: HuntEvent) => void;
   hint: (ev: HintEvent) => void;
+  flash: (ev: FlashEvent) => void;
 }

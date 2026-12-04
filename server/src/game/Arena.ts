@@ -30,6 +30,7 @@ import {
   SNAP_FLAG,
   type AbilityEvent,
   type ExplosionEvent,
+  type FlashEvent,
   type HuntSnap,
   type HideSeekSnap,
   type HideSeekStep,
@@ -69,6 +70,8 @@ export interface ArenaEvents {
   pickup(ev: PickupEvent): void;
   /** Chasse : la balle du chasseur a été résolue. */
   huntShot?(r: HuntShotResult): void;
+  /** Cache-cache : une flashbang a éclaté. */
+  flash?(ev: FlashEvent): void;
 }
 
 export interface HuntShotResult {
@@ -90,6 +93,13 @@ export interface HideSeekState {
   /** Heure serveur du prochain indice (0 : aucun) et nombre d'indices donnés. */
   nextHint: number;
   hints: number;
+  /** Heure serveur à laquelle la flashbang est de nouveau disponible. */
+  flashReadyAt: number;
+  /** Heure serveur de fin d'aveuglement du chercheur (0 : jamais aveuglé) et durée (ms serveur). */
+  blindUntil: number;
+  blindMs: number;
+  /** Position du joueur caché au moment de l'aveuglement (seule envoyée au chercheur aveuglé). */
+  blindSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null;
 }
 
 /** État du mode Chasse dans l'arène (murets, trous, tour en cours). */
@@ -119,6 +129,8 @@ interface Grenade {
   pos: Vec3;
   vel: Vec3;
   age: number;
+  /** Flashbang du cache-cache (aveugle au lieu d'exploser). */
+  flash?: boolean;
 }
 
 interface Medkit {
@@ -222,7 +234,18 @@ export class Arena {
    */
   setHideSeekRound(seeker: PlayerSlot, nowMs: number): void {
     if (!this.mode.hideSeek) return;
-    this.hideSeek = { seeker, step: 'hide', disguise: this.randomDisguise(-1), disguiseReadyAt: nowMs, nextHint: 0, hints: 0 };
+    this.hideSeek = {
+      seeker,
+      step: 'hide',
+      disguise: this.randomDisguise(-1),
+      disguiseReadyAt: nowMs,
+      nextHint: 0,
+      hints: 0,
+      flashReadyAt: nowMs,
+      blindUntil: 0,
+      blindMs: 0,
+      blindSeen: null,
+    };
     for (const p of this.players) {
       const s = p.sim;
       if (p.slot === seeker) {
@@ -266,7 +289,45 @@ export class Arena {
     const h = this.hideSeek;
     if (!h) return;
     h.disguiseReadyAt += ms;
+    h.flashReadyAt += ms;
     if (h.nextHint > 0) h.nextHint += ms;
+    if (h.blindUntil > 0) h.blindUntil += ms;
+  }
+
+  /** Le chercheur est-il (encore) aveuglé ? Pendant le fondu final, la vue revient. */
+  seekerBlind(nowMs = this.now): boolean {
+    const h = this.hideSeek;
+    return !!h && h.blindUntil > 0 && nowMs < h.blindUntil - h.blindMs * HIDESEEK.flashFade;
+  }
+
+  /** Touche G du joueur caché : lance une flashbang (pendant la recherche, recharge de 15 s). */
+  private tryFlash(p: ServerPlayer): void {
+    const h = this.hideSeek!;
+    if (p.slot === h.seeker || h.step !== 'seek' || !this.canAct(p) || this.now < h.flashReadyAt) return;
+    h.flashReadyAt = this.now + HIDESEEK.flashCooldown * 1000 * this.timeScale;
+    this.launchGrenade(p, true);
+  }
+
+  /**
+   * Éclair de la flashbang : le chercheur est aveuglé s'il voit l'éclair (rien
+   * entre l'éclair et ses yeux, à portée). Le joueur caché n'est pas ébloui.
+   */
+  private flashBang(center: Vec3): void {
+    const h = this.hideSeek;
+    if (!h) return;
+    const sk = this.players[h.seeker];
+    const eye = eyePosition(sk.sim);
+    const d = Math.hypot(eye[0] - center[0], eye[1] - center[1], eye[2] - center[2]);
+    const blinded = sk.sim.alive && h.step === 'seek' && d <= HIDESEEK.flashRange && this.physics.lineOfSight(center, eye);
+    const ms = HIDESEEK.flashBlind * 1000 * this.timeScale;
+    if (blinded) {
+      const hd = this.players[OTHER[h.seeker]].sim;
+      // Si l'éclair le surprend en pleine vue, il garde l'image du dernier endroit vu.
+      if (!this.seekerBlind()) h.blindSeen = { x: hd.x, y: hd.y, z: hd.z, yaw: hd.yaw, pitch: hd.pitch };
+      h.blindUntil = this.now + ms;
+      h.blindMs = ms;
+    }
+    this.events.flash?.({ pos: center, blinded, dur: blinded ? ms / 1000 : 0 });
   }
 
   /** Touche E du joueur caché : nouveau déguisement au hasard (recharge de 30 s). */
@@ -290,10 +351,21 @@ export class Arena {
   private hideSeekSnap(forSlot: PlayerSlot | null, nowMs: number): HideSeekSnap | null {
     const h = this.hideSeek;
     if (!h) return null;
-    const cd = forSlot !== null && forSlot !== h.seeker ? Math.max(0, (h.disguiseReadyAt - nowMs) / 1000 / this.timeScale) : 0;
-    // Le chercheur ne connaît pas le déguisement tant qu'il n'a pas vu le joueur caché.
     const mine = forSlot !== null && forSlot !== h.seeker;
-    return { sk: h.seeker, st: h.step, d: mine ? h.disguise : -1, cd: Math.round(cd * 10) / 10, nh: h.nextHint };
+    const cd = mine ? Math.max(0, (h.disguiseReadyAt - nowMs) / 1000 / this.timeScale) : 0;
+    const fc = mine ? Math.max(0, (h.flashReadyAt - nowMs) / 1000 / this.timeScale) : 0;
+    const bl = Math.max(0, (h.blindUntil - nowMs) / 1000);
+    // Le chercheur ne connaît pas le déguisement tant qu'il n'a pas vu le joueur caché.
+    return {
+      sk: h.seeker,
+      st: h.step,
+      d: mine ? h.disguise : -1,
+      cd: Math.round(cd * 10) / 10,
+      nh: h.nextHint,
+      fc: Math.round(fc * 10) / 10,
+      bl: Math.round(bl * 1000) / 1000,
+      bd: bl > 0 ? h.blindMs / 1000 : 0,
+    };
   }
 
   // ------------------------------------------------------------------ Chasse
@@ -833,8 +905,16 @@ export class Arena {
 
   // ------------------------------------------------------------------ Grenades
   private throwGrenade(p: ServerPlayer): void {
+    if (this.hideSeek) {
+      this.tryFlash(p);
+      return;
+    }
     if (this.hunt || !this.canAct(p) || p.grenades <= 0) return;
     p.grenades--;
+    this.launchGrenade(p, false);
+  }
+
+  private launchGrenade(p: ServerPlayer, flash: boolean): void {
     const dir = aimDirection(p.sim.yaw, p.sim.pitch) as Vec3;
     const eye = eyePosition(p.sim);
     const wall = this.physics.raycast(eye, dir, 0.7);
@@ -849,8 +929,9 @@ export class Arena {
         dir[2] * GRENADE.throwSpeed + p.sim.vz * 0.5,
       ],
       age: 0,
+      ...(flash ? { flash: true } : {}),
     });
-    this.radarPing(p, 'grenade', eye);
+    if (!flash) this.radarPing(p, 'grenade', eye);
   }
 
   /** Vol balistique avec rebonds sur le décor ; explosion au bout du délai. */
@@ -904,7 +985,9 @@ export class Arena {
         }
         g.age += h;
       }
-      if (g.age >= GRENADE.fuse || g.pos[1] < this.map.killY) {
+      if (g.flash && (g.age >= HIDESEEK.flashFuse || g.pos[1] < this.map.killY)) {
+        this.flashBang([g.pos[0], g.pos[1] + 0.1, g.pos[2]]);
+      } else if (g.age >= GRENADE.fuse || g.pos[1] < this.map.killY) {
         this.blast(g.owner, g.id, GRENADE.weaponId, [g.pos[0], g.pos[1] + 0.1, g.pos[2]], { ...GRENADE, directDamage: 0 }, null);
       } else {
         survivors.push(g);
@@ -992,6 +1075,11 @@ export class Arena {
         if (forSlot !== null && forSlot !== p.slot && hs.step === 'hide') {
           return { i: p.slot, x: 0, y: s.y, z: 0, yaw: 0, pitch: 0, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
         }
+        // Chercheur aveuglé par la flashbang : il ne reçoit pas où va le joueur caché.
+        if (forSlot === hs.seeker && this.seekerBlind(nowMs)) {
+          const g = hs.blindSeen ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
+          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+        }
       }
       // Chasse : la proie cachée derrière le muret n'est pas transmise au chasseur.
       if (this.hunt && forSlot !== null && forSlot !== p.slot && s.stance === STANCE.prone) {
@@ -1033,7 +1121,7 @@ export class Arena {
       vz: p.vel[2],
     }));
     for (const g of this.grenades) {
-      pr.push({ id: g.id, o: g.owner, x: g.pos[0], y: g.pos[1], z: g.pos[2], vx: g.vel[0], vy: g.vel[1], vz: g.vel[2], g: 1 });
+      pr.push({ id: g.id, o: g.owner, x: g.pos[0], y: g.pos[1], z: g.pos[2], vx: g.vel[0], vy: g.vel[1], vz: g.vel[2], g: 1, ...(g.flash ? { fl: 1 as const } : {}) });
     }
     const me = forSlot === null ? null : this.players[forSlot];
     return {

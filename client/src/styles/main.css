@@ -1661,6 +1661,71 @@ p.small {
   border-bottom-color: #ffd23f;
   filter: drop-shadow(0 0 2px #1d1b3a) drop-shadow(0 0 6px rgba(255, 210, 63, 0.9));
 }
+/* Cache-cache : chercheur aveuglé par la flashbang. */
+.flashed {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%, #ffffff 0%, #fbfdff 55%, #e9f4ff 100%);
+  opacity: 0;
+  visibility: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.flashed.on {
+  visibility: visible;
+}
+.flashed .fl-title {
+  font-weight: 900;
+  font-size: 44px;
+  letter-spacing: 6px;
+  color: rgba(29, 27, 58, 0.18);
+}
+
+/* Cache-cache : direction de l'onde (indice du chercheur). */
+.hint-arrow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.hint-arrow i {
+  position: absolute;
+  left: -24px;
+  top: -175px;
+  width: 0;
+  height: 0;
+  border-left: 24px solid transparent;
+  border-right: 24px solid transparent;
+  border-bottom: 38px solid #7df9ff;
+  filter: drop-shadow(0 0 2px #1d1b3a) drop-shadow(0 0 8px rgba(125, 249, 255, 0.9));
+  animation: hint-pulse 0.6s ease-in-out infinite alternate;
+}
+.hint-arrow span {
+  position: absolute;
+  left: -30px;
+  top: -132px;
+  width: 60px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: #7df9ff;
+  text-shadow: 0 0 4px #1d1b3a, 0 0 8px rgba(125, 249, 255, 0.8);
+}
+@keyframes hint-pulse {
+  from {
+    opacity: 0.55;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
 @keyframes ping-fade {
   0% {
     opacity: 0;

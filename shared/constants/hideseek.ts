@@ -21,6 +21,18 @@ export const HIDESEEK = {
    * (on ne peut pas arroser tous les objets de l'arène).
    */
   missPenalty: 4,
+  /**
+   * Flashbang du joueur caché (touche G, pendant la recherche) : lancée comme
+   * une grenade, elle éclate au bout de `flashFuse` s et aveugle le chercheur
+   * `flashBlind` s s'il voit l'éclair (pas de mur entre eux, à moins de
+   * `flashRange` m). Recharge : `flashCooldown` s.
+   */
+  flashBlind: 4,
+  flashCooldown: 15,
+  flashFuse: 1.2,
+  flashRange: 30,
+  /** Part finale de l'aveuglement pendant laquelle la vue revient (fondu). */
+  flashFade: 0.15,
   /** Manches gagnées pour remporter le match. */
   target: 3,
   /** Nombre maximal de manches (ensuite : meilleur score, ou match nul). */
