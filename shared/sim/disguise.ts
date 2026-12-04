@@ -103,12 +103,16 @@ export function disguisesFor(map: MapDef): readonly DisguiseDef[] {
   if (hit) return hit;
   const out: DisguiseDef[] = [];
   const seen = new Set<string>();
+  // Arène agrandie : les décors le sont aussi, et les déguisements doivent leur ressembler.
+  const ms = map.scale ?? 1;
+  const maxFoot = MAX_FOOTPRINT * ms;
+  const maxH = MAX_HEIGHT * ms;
   for (const b of map.boxes) {
     const name = BOX_NAMES[b.kind];
     if (!name || b.rot) continue;
     const [w, h, d] = b.size;
     // Comptoirs (caisses basses et longues) exclus : seuls les objets compacts conviennent.
-    if (Math.max(w, d) > MAX_FOOTPRINT + 0.3 || h > MAX_HEIGHT || (b.kind === 'crate' && h < 1.2)) continue;
+    if (Math.max(w, d) > maxFoot + 0.3 * ms || h > maxH || (b.kind === 'crate' && h < 1.2 * ms)) continue;
     const id = `box:${b.kind}`;
     if (seen.has(id)) continue;
     seen.add(id);
@@ -128,7 +132,7 @@ export function disguisesFor(map: MapDef): readonly DisguiseDef[] {
     seen.add(id);
     const e = extent(shape.parts);
     let k = p.scale ?? 1;
-    k = Math.min(k, MAX_FOOTPRINT / e.w, MAX_HEIGHT / e.h);
+    k = Math.min(k, maxFoot / e.w, maxH / e.h);
     k = Math.round(k * 100) / 100;
     out.push({
       id,
