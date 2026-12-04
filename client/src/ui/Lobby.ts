@@ -26,6 +26,7 @@ export class Lobby {
   private readonly players: HTMLDivElement;
   private readonly readyBtn: HTMLButtonElement;
   private readonly hint: HTMLParagraphElement;
+  private readonly help: HTMLDivElement;
   private readonly mapCards = new Map<string, HTMLButtonElement>();
   private readonly classCards = new Map<ClassId, HTMLButtonElement>();
   private readonly modeCards = new Map<ModeId, HTMLButtonElement>();
@@ -115,7 +116,8 @@ export class Lobby {
       this.actions.click();
       this.actions.leave();
     });
-    const key = (k: string, label: string) => h('div', {}, h('kbd', {}, k), label);
+    this.help = h('div', { class: 'controls-help' });
+    this.setTouch(false);
     this.el = h(
       'div',
       { class: 'overlay hidden' },
@@ -135,23 +137,42 @@ export class Lobby {
         maps,
         h('div', { class: 'row center' }, this.readyBtn),
         this.hint,
-        h(
-          'div',
-          { class: 'controls-help' },
-          key('Z Q S D', ' Se déplacer'),
-          key('Souris', ' Regarder'),
-          key('Clic G.', ' Tirer'),
-          key('Clic D.', ' Viser'),
-          key('Espace', ' Sauter'),
-          key('Maj', ' Courir'),
-          key('R', ' Recharger'),
-          key('1-5 / Molette', ' Armes'),
-          key('E', ' Atout de classe'),
-          key('G', ' Grenade'),
-          key('Échap', ' Pause'),
-        ),
+        this.help,
         h('div', { class: 'row center' }, leave),
       ),
+    );
+  }
+
+  /** Aide des commandes : clavier / souris ou écran tactile. */
+  setTouch(on: boolean): void {
+    const key = (k: string, label: string) => h('div', {}, h('kbd', {}, k), label);
+    this.help.replaceChildren(
+      ...(on
+        ? [
+            key('Joystick', ' Se déplacer (à fond : courir)'),
+            key('Glisser', ' Regarder (moitié droite)'),
+            key('🎯', ' Tirer (glisser pour viser)'),
+            key('🔍', ' Viser'),
+            key('⤒', ' Sauter'),
+            key('↻', ' Recharger'),
+            key('1-5', ' Toucher une arme'),
+            key('⚡', ' Atout de classe'),
+            key('💣', ' Grenade'),
+            key('II', ' Pause'),
+          ]
+        : [
+            key('Z Q S D', ' Se déplacer'),
+            key('Souris', ' Regarder'),
+            key('Clic G.', ' Tirer'),
+            key('Clic D.', ' Viser'),
+            key('Espace', ' Sauter'),
+            key('Maj', ' Courir'),
+            key('R', ' Recharger'),
+            key('1-5 / Molette', ' Armes'),
+            key('E', ' Atout de classe'),
+            key('G', ' Grenade'),
+            key('Échap', ' Pause'),
+          ]),
     );
   }
 
@@ -214,7 +235,7 @@ export class Lobby {
     this.gearNote.textContent = hunt
       ? 'Mode Chasse : ni atout de classe, ni grenade, ni trousse de soin. L’arène choisie habille le terrain de chasse (deux enclos face à face).'
       : hide
-        ? `Cache-cache : ni atout de classe, ni grenade, ni trousse (seulement la flashbang du joueur caché, touche G). Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
+        ? `Cache-cache : ni atout de classe, ni grenade, ni trousse (seulement la flashbang du joueur caché, touche G ou bouton ✨). Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
         : `Chaque joueur a aussi ${GRENADE.perMatch} grenade${GRENADE.perMatch > 1 ? 's' : ''} pour tout le match [G], et des trousses de soin apparaissent à des endroits aléatoires.`;
     const myCls = s.players[s.you]?.cls;
     for (const [id, card] of this.classCards) {

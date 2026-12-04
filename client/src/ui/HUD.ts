@@ -8,6 +8,8 @@ import { getMode } from '@shared/constants/modes';
 import { WEAPONS } from '@shared/constants/weapons';
 import { SLOTS, type KillFeedEvent, type RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
+import { keyLabel } from './keys';
+import type { TouchButtons, TouchControls } from './TouchControls';
 
 export interface HudFrame {
   hp: number;
@@ -25,6 +27,8 @@ export interface HudFrame {
   locked: boolean;
   /** Atout de classe et grenades du joueur local. */
   gear: HudGear | null;
+  /** Boutons tactiles à afficher (null hors mode tactile). */
+  touch?: TouchButtons | null;
 }
 
 export interface HudGear {
@@ -97,6 +101,9 @@ export class HUD {
   private readonly grenadeCount: HTMLSpanElement;
   private gearKey = '';
   private readonly modeInfo: HTMLDivElement;
+  /** Joueur KO qui suit un autre joueur (parties à 3 ou plus). */
+  private readonly spectate: HTMLDivElement;
+  private spectateKey = '';
   private modeInfoKey = '';
   private readonly zoneMarker: HTMLDivElement;
   private readonly zoneDist: HTMLSpanElement;
@@ -105,6 +112,8 @@ export class HUD {
   private centerKey = '';
   private noticeTimer = 0;
   showFps = false;
+  /** Commandes tactiles (téléphones, tablettes), placées sous le reste du HUD. */
+  private touchUi: TouchControls | null = null;
 
   constructor() {
     this.boxes = SLOTS.map((slot) => {
@@ -134,6 +143,11 @@ export class HUD {
       const sw = h('span', { class: 'sw' });
       sw.style.background = `#${w.color.toString(16).padStart(6, '0')}`;
       const slot = h('div', { class: 'wslot', title: `${w.family} : ${w.name}` }, h('span', { class: 'n' }, String(w.slot + 1)), sw);
+      // Mode tactile : toucher un emplacement choisit l'arme.
+      slot.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.touchUi?.selectWeapon(this.slots.indexOf(slot));
+      });
       this.slots.push(slot);
       slotsBox.append(slot);
     }
@@ -159,6 +173,7 @@ export class HUD {
     this.pingDir = h('div', { class: 'ping-dir' });
     this.hintArrow = h('div', { class: 'hint-arrows hidden' });
     this.modeInfo = h('div', { class: 'mode-info hidden' });
+    this.spectate = h('div', { class: 'spectate hidden' });
     this.zoneDist = h('span', { class: 'zm-dist' });
     this.zoneMarker = h('div', { class: 'zone-marker hidden' }, h('span', { class: 'zm-icon' }, '👑'), this.zoneDist);
     this.overlay = h('div', { class: 'ability-overlay' });
@@ -189,6 +204,7 @@ export class HUD {
       this.flashed,
       (this.hudTop = h('div', { class: 'hud-top' }, this.sideL, this.timerBox, this.sideR)),
       this.modeInfo,
+      this.spectate,
       this.notice,
       this.killfeed,
       this.center,
@@ -202,6 +218,20 @@ export class HUD {
 
   show(): void {
     this.el.classList.remove('hidden');
+  }
+
+  /** Branche les commandes tactiles (sous les autres éléments du HUD). */
+  attachTouch(t: TouchControls): void {
+    this.touchUi = t;
+    this.el.prepend(t.el);
+  }
+
+  /** Disposition tactile (boutons à l'écran, HUD réorganisé). */
+  setTouch(on: boolean): void {
+    this.el.classList.toggle('touch', on);
+    this.touchUi?.setEnabled(on);
+    this.clickToPlay.textContent = keyLabel.resume();
+    this.spectateKey = '';
   }
 
   hide(): void {
@@ -284,6 +314,7 @@ export class HUD {
 
   frame(f: HudFrame): void {
     const s = this.state;
+    if (f.touch && this.touchUi) this.touchUi.update(f.touch);
     // Chronomètre
     if (s) {
       let remaining = 0;
@@ -424,6 +455,25 @@ export class HUD {
     setTimeout(() => el.remove(), 1100);
   }
 
+  /** Bandeau du spectateur : joueur suivi (emplacement pour la couleur), ou null pour le masquer. */
+  setSpectating(target: { slot: number; name: string; others: number; waitRound: boolean } | null): void {
+    const key = target ? `${target.slot}|${target.name}|${target.others}|${target.waitRound}` : '';
+    if (key === this.spectateKey) return;
+    this.spectateKey = key;
+    this.spectate.replaceChildren();
+    this.spectate.classList.toggle('hidden', !target);
+    // Le spectateur n'a ni vie, ni arme, ni atout à surveiller.
+    this.el.classList.toggle('spectating', !!target);
+    if (!target) return;
+    this.spectate.append(
+      h('span', { class: 'eye' }, '👁'),
+      h('span', {}, 'Tu suis '),
+      h('b', { class: `a${target.slot}` }, target.name),
+      h('span', { class: 'next' }, target.others > 0 ? `${keyLabel.next()} : joueur suivant` : 'dernier joueur en jeu'),
+    );
+    if (target.waitRound) this.spectate.append(h('span', { class: 'next' }, '• retour à la manche suivante'));
+  }
+
   /** Message central (compte à rebours, mort subite…). Ne relance l'animation que si le texte change. */
   setCenter(big: string, sub = '', pop = true): void {
     const key = `${big}|${sub}`;
@@ -492,5 +542,6 @@ export class HUD {
     this.dmgLayer.replaceChildren();
     this.setCenter('', '', false);
     this.setBlindfold(null);
+    this.setSpectating(null);
   }
 }

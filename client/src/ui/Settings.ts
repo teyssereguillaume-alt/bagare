@@ -5,6 +5,8 @@
 import { h } from './dom';
 
 export type Quality = 'low' | 'medium' | 'high';
+/** Commandes : choix automatique selon l'appareil, tactiles, ou clavier et souris. */
+export type ControlsMode = 'auto' | 'touch' | 'mouse';
 
 export interface GameSettings {
   name: string;
@@ -16,6 +18,7 @@ export interface GameSettings {
   quality: Quality;
   invertY: boolean;
   showFps: boolean;
+  controls: ControlsMode;
 }
 
 const KEY = 'duelzone.settings';
@@ -30,6 +33,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   quality: 'medium',
   invertY: false,
   showFps: false,
+  controls: 'auto',
 };
 
 export function loadSettings(): GameSettings {
@@ -41,13 +45,24 @@ export function loadSettings(): GameSettings {
       s.sensitivity = Math.min(5, Math.max(0.1, Number(s.sensitivity) || 1));
       s.fov = Math.min(110, Math.max(60, Number(s.fov) || 85));
       if (!['low', 'medium', 'high'].includes(s.quality)) s.quality = 'medium';
+      if (!['auto', 'touch', 'mouse'].includes(s.controls)) s.controls = 'auto';
       s.name = String(s.name ?? '').slice(0, 16);
       return s;
     }
   } catch {
     /* stockage indisponible */
   }
-  return { ...DEFAULT_SETTINGS };
+  // Première visite sur téléphone ou tablette : qualité basse (écran petit, puce moins puissante).
+  return { ...DEFAULT_SETTINGS, quality: firstVisitQuality() };
+}
+
+function firstVisitQuality(): Quality {
+  try {
+    const coarse = window.matchMedia('(pointer: coarse)').matches && window.matchMedia('(hover: none)').matches;
+    return coarse ? 'low' : DEFAULT_SETTINGS.quality;
+  } catch {
+    return DEFAULT_SETTINGS.quality;
+  }
 }
 
 export function saveSettings(s: GameSettings): void {
@@ -129,12 +144,27 @@ export class SettingsDialog {
       this.settings.quality = quality.value as Quality;
       this.onChange({ ...this.settings }, true);
     });
+    const controls = h('select', { 'aria-label': 'Commandes' }) as HTMLSelectElement;
+    for (const [v, l] of [
+      ['auto', 'Automatique (selon l’appareil)'],
+      ['touch', 'Tactiles (boutons à l’écran)'],
+      ['mouse', 'Clavier et souris'],
+    ] as const) {
+      const o = h('option', { value: v }, l) as HTMLOptionElement;
+      o.selected = this.settings.controls === v;
+      controls.append(o);
+    }
+    controls.addEventListener('change', () => {
+      this.settings.controls = controls.value as ControlsMode;
+      this.onChange({ ...this.settings }, false);
+    });
     const panel = h(
       'div',
       { class: 'panel settings', role: 'dialog', 'aria-label': 'Paramètres' },
       h('h2', {}, 'PARAMÈTRES'),
       h('h3', {}, 'Contrôles'),
-      this.slider('Sensibilité souris', 'sensitivity', 0.1, 4, 0.05, (v) => v.toFixed(2)),
+      h('label', { class: 'setting' }, h('span', {}, 'Commandes'), controls),
+      this.slider('Sensibilité (souris / doigt)', 'sensitivity', 0.1, 4, 0.05, (v) => v.toFixed(2)),
       this.slider('Champ de vision', 'fov', 60, 110, 1, (v) => `${v}°`),
       this.check('Inverser l’axe vertical', 'invertY'),
       h('h3', {}, 'Audio'),

@@ -19,6 +19,9 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   disconnected: 'Serveur injoignable',
 };
 
+const FOOTER_PC = 'ZQSD : se déplacer • Souris : viser / tirer • Espace : sauter • Maj : courir • R : recharger • 1-5 : armes';
+const FOOTER_TOUCH = 'Joystick à gauche : se déplacer (à fond vers l’avant : courir) • Glisser à droite : regarder • 🎯 : tirer • 🔍 : viser • ⤒ : sauter';
+
 export class MainMenu {
   readonly el: HTMLDivElement;
   private readonly statusDot: HTMLSpanElement;
@@ -26,6 +29,7 @@ export class MainMenu {
   private readonly dialog: HTMLDivElement;
   private readonly nameLabel: HTMLDivElement;
   private status: ConnectionStatus = 'connecting';
+  private readonly footer: HTMLDivElement;
   private busy = false;
 
   constructor(
@@ -55,7 +59,7 @@ export class MainMenu {
       h('div', { class: 'status-pill', 'aria-live': 'polite' }, this.statusDot, this.statusText),
       this.nameLabel,
       h('div', { class: 'logo', 'aria-label': 'DUEL ZONE' }, h('span', { class: 'l1' }, 'DUEL'), h('span', { class: 'l2' }, 'ZONE')),
-      h('div', { class: 'tagline' }, 'FPS 1 contre 1 • Usine de jouets'),
+      h('div', { class: 'tagline' }, 'FPS de 2 à 5 joueurs • sur ordinateur et mobile'),
       h(
         'div',
         { class: 'menu-buttons' },
@@ -64,10 +68,15 @@ export class MainMenu {
         btn('REJOINDRE UNE SALLE', 'blue', () => this.openJoin()),
         btn('PARAMÈTRES', 'ghost', () => this.actions.settings()),
       ),
-      h('div', { class: 'menu-footer' }, 'ZQSD : se déplacer • Souris : viser / tirer • Espace : sauter • Maj : courir • R : recharger • 1-5 : armes'),
+      (this.footer = h('div', { class: 'menu-footer' }, FOOTER_PC)),
       this.dialog,
     );
     if (prefillCode) queueMicrotask(() => this.openJoin());
+  }
+
+  /** Aide des commandes : clavier / souris ou écran tactile. */
+  setTouch(on: boolean): void {
+    this.footer.textContent = on ? FOOTER_TOUCH : FOOTER_PC;
   }
 
   setName(name: string): void {

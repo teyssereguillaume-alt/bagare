@@ -1,0 +1,26 @@
+/**
+ * Textes des commandes, selon l'appareil : touches du clavier sur ordinateur,
+ * boutons à l'écran sur téléphone ou tablette.
+ */
+let touch = false;
+
+export function setTouchLabels(on: boolean): void {
+  touch = on;
+}
+
+export function isTouchLabels(): boolean {
+  return touch;
+}
+
+/** Libellés des commandes (« E » sur ordinateur, « ⚡ » sur mobile…). */
+export const keyLabel = {
+  ability: () => (touch ? '⚡' : 'E'),
+  grenade: () => (touch ? '💣' : 'G'),
+  /** Cache-cache : changer d'objet, flashbang. */
+  swap: () => (touch ? '🔄' : 'E'),
+  flash: () => (touch ? '✨' : 'G'),
+  aim: () => (touch ? 'bouton 🔍' : 'clic droit'),
+  move: () => (touch ? 'joystick' : 'ZQSD'),
+  next: () => (touch ? 'bouton SAUT' : 'clic ou Espace'),
+  resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
+};
