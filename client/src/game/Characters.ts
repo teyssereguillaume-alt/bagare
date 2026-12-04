@@ -22,8 +22,9 @@ export interface AvatarState {
 
 export type AvatarMode = 'play' | 'idle' | 'victory' | 'defeat';
 
-export const PLAYER_COLORS: [number, number] = [0xff7a2f, 0x2fb5ff];
-const ACCENTS: [number, number] = [0xffd23f, 0xef476f];
+/** Couleur principale de chaque emplacement (orange, bleu, vert, violet, rose). */
+export const PLAYER_COLORS: readonly number[] = [0xff7a2f, 0x2fb5ff, 0x3ccf6e, 0xa66bff, 0xff5fa2];
+const ACCENTS: readonly number[] = [0xffd23f, 0xef476f, 0xffd23f, 0x3ae0d0, 0xfff27a];
 
 function mesh(geo: THREE.BufferGeometry, color: number, outline: boolean, thick = 0.03): THREE.Mesh {
   const m = new THREE.Mesh(geo, toon(color));
@@ -52,9 +53,9 @@ export class CharacterAvatar {
   private wasAlive = true;
   private airT = 0;
 
-  constructor(slot: 0 | 1, outline = true) {
-    const color = PLAYER_COLORS[slot];
-    const accent = ACCENTS[slot];
+  constructor(slot: number, outline = true) {
+    const color = PLAYER_COLORS[slot] ?? PLAYER_COLORS[0]!;
+    const accent = ACCENTS[slot] ?? ACCENTS[0]!;
     const skin = 0xffe0bd;
 
     this.root.add(this.body);

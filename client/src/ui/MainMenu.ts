@@ -147,7 +147,7 @@ export class MainMenu {
     });
     this.openDialog(
       'PRÊT À JOUER ?',
-      h('p', { class: 'muted' }, 'Les parties se jouent en salle privée : crée une salle et envoie le code à ton adversaire, ou rejoins sa salle.'),
+      h('p', { class: 'muted' }, 'Les parties se jouent en salle privée : crée une salle et envoie le code à tes adversaires (2 à 5 joueurs), ou rejoins leur salle.'),
       h('label', { class: 'field' }, 'Pseudo', name),
       h('div', { class: 'row center' }, create, join),
       err,
@@ -165,7 +165,7 @@ export class MainMenu {
       this.actions.click();
       void this.run(go, err, () => this.actions.create(name.value));
     });
-    this.openDialog('CRÉER UNE SALLE', h('p', { class: 'muted' }, 'Un code de 6 caractères sera généré : communique-le à ton adversaire.'), form);
+    this.openDialog('CRÉER UNE SALLE', h('p', { class: 'muted' }, 'Un code de 6 caractères sera généré : communique-le à tes adversaires (jusqu’à 4).'), form);
     name.focus();
   }
 

@@ -83,7 +83,7 @@ function setup(mapId = 'toy-factory') {
   /** Point visé sur le déguisement (centre de sa première boîte). */
   const disguisePoint = (): Vec3 => {
     const h = arena().players[hider()].sim;
-    const def = arena().disguises[hs().disguise]!;
+    const def = arena().disguises[hs().disguise[hider()]!]!;
     return disguiseToWorld([h.x, h.y - CENTER_TO_FEET, h.z], h.yaw, def.parts[0]!.c);
   };
   const anglesTo = (slot: 0 | 1, target: Vec3) => {
@@ -101,7 +101,7 @@ function setup(mapId = 'toy-factory') {
     tick(cmd(KEY.fire));
     tick(cmd(0));
   };
-  const press = (slot: 0 | 1, k: number) => {
+  const press = (slot: number, k: number) => {
     tick(slot === 0 ? [{ k }, null] : [null, { k }]);
     tick(slot === 0 ? [{ k: 0 }, null] : [null, { k: 0 }]);
   };
@@ -205,8 +205,8 @@ describe('mode Cache-cache', () => {
     expect(seen.d).toBeUndefined();
     expect(t.snaps[0]!.hs!.d).toBe(-1);
     // Le joueur caché connaît son déguisement.
-    expect(t.snaps[1]!.hs!.d).toBe(t.hs().disguise);
-    expect(t.snaps[1]!.players[1]!.d).toBe(t.hs().disguise);
+    expect(t.snaps[1]!.hs!.d).toBe(t.hs().disguise[t.hider()]);
+    expect(t.snaps[1]!.players[1]!.d).toBe(t.hs().disguise[t.hider()]);
   });
 
   it('le joueur caché ne peut pas tirer', () => {
@@ -227,7 +227,7 @@ describe('mode Cache-cache', () => {
     t.tick();
     const seen = t.snaps[0]!.players[1]!;
     expect(seen.f & SNAP_FLAG.hidden).toBe(0);
-    expect(seen.d).toBe(t.hs().disguise);
+    expect(seen.d).toBe(t.hs().disguise[t.hider()]);
     expect(t.hints[0]).toHaveLength(0);
     // 20 s (accélérées) plus tard : premier indice chez les deux joueurs.
     expect(t.until(() => t.hints[0]!.length === 1, 3)).toBe(true);
@@ -235,12 +235,12 @@ describe('mode Cache-cache', () => {
     const h = t.hints[0]![0]!;
     expect(h.n).toBe(1);
     // Chercheur : seulement le lacet vers le joueur caché, ni position ni distance.
-    expect(Object.keys(h).sort()).toEqual(['dir', 'n']);
+    expect(Object.keys(h).sort()).toEqual(['dirs', 'n']);
     const want = Math.atan2(-(b.sim.x - a.sim.x), -(b.sim.z - a.sim.z));
-    expect(h.dir).not.toBeNull();
-    expect(Math.abs(Math.atan2(Math.sin(h.dir! - want), Math.cos(h.dir! - want)))).toBeLessThan(0.01);
+    expect(h.dirs).toHaveLength(1);
+    expect(Math.abs(Math.atan2(Math.sin(h.dirs![0]! - want), Math.cos(h.dirs![0]! - want)))).toBeLessThan(0.01);
     // Le joueur caché sait juste qu'un indice a été donné.
-    expect(t.hints[1]![0]).toEqual({ n: 1, dir: null });
+    expect(t.hints[1]![0]).toEqual({ n: 1, dirs: null });
     expect(t.until(() => t.hints[0]!.length === 2, 3)).toBe(true);
     const gap = HIDESEEK.hintEvery * 1000 * TIME_SCALE;
     expect(t.snaps[0]!.hs!.nh - t.now).toBeGreaterThan(gap * 0.8);
@@ -250,23 +250,23 @@ describe('mode Cache-cache', () => {
   it('bouton de déguisement (E) : objet au hasard, puis recharge de 30 s', () => {
     const t = setup();
     t.until(() => t.room.phase === 'playing');
-    const first = t.hs().disguise;
+    const first = t.hs().disguise[t.hider()];
     t.press(1, KEY.ability);
-    const second = t.hs().disguise;
+    const second = t.hs().disguise[t.hider()];
     expect(second).not.toBe(first);
     expect(t.snaps[1]!.hs!.cd).toBeGreaterThan(HIDESEEK.disguiseCooldown - 1);
     expect(t.snaps[1]!.hs!.cd).toBeLessThanOrEqual(HIDESEEK.disguiseCooldown);
     expect(t.snaps[0]!.hs!.cd).toBe(0); // rien n'est envoyé au chercheur
     // Pendant la recharge : refusé.
     t.press(1, KEY.ability);
-    expect(t.hs().disguise).toBe(second);
+    expect(t.hs().disguise[t.hider()]).toBe(second);
     // Le chercheur n'a pas d'atout : E ne fait rien.
     t.press(0, KEY.ability);
-    expect(t.hs().disguise).toBe(second);
+    expect(t.hs().disguise[t.hider()]).toBe(second);
     // Après 30 s (accélérées) : de nouveau disponible.
     t.until(() => t.snaps[1]!.hs!.cd === 0, 5);
     t.press(1, KEY.ability);
-    expect(t.hs().disguise).not.toBe(second);
+    expect(t.hs().disguise[t.hider()]).not.toBe(second);
   });
 
   it('touché : le tir sur le déguisement blesse ; à mort, le chercheur gagne la manche et les rôles s’échangent', () => {
@@ -286,7 +286,7 @@ describe('mode Cache-cache', () => {
     expect(t.room.phase).toBe('roundEnd');
     expect(t.room.lastRoundWinner).toBe(0);
     expect(t.room.lastRoundReason).toBe('found');
-    expect(t.room.scores).toEqual([1, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([1, 0]);
     // Manche 2 : B cherche, A se cache.
     t.until(() => t.room.round === 2 && t.room.phase === 'playing');
     expect(t.seeker()).toBe(1);
@@ -317,7 +317,7 @@ describe('mode Cache-cache', () => {
     expect(t.until(() => t.room.phase === 'roundEnd', 15)).toBe(true);
     expect(t.room.lastRoundWinner).toBe(1);
     expect(t.room.lastRoundReason).toBe('escaped');
-    expect(t.room.scores).toEqual([0, 1]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([0, 1]);
   });
 
   it('victoire : chacun cherche autant de fois, sauf retard impossible à combler', () => {
@@ -331,7 +331,7 @@ describe('mode Cache-cache', () => {
     (t.room as unknown as { round: number }).round = 5;
     t.room.scores = [2, 1];
     finish();
-    expect(t.room.scores).toEqual([2, 2]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([2, 2]);
     expect(t.room.phase).toBe('roundEnd');
     // Manche 6 (B cherche) : A tient → 3-2 après une paire complète : A gagne.
     finish();
@@ -339,7 +339,7 @@ describe('mode Cache-cache', () => {
     finish();
     expect(t.room.phase).toBe('matchEnd');
     expect(t.room.matchWinner).toBe(0);
-    expect(t.room.scores).toEqual([3, 2]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([3, 2]);
   });
 
   it('victoire anticipée et match nul au bout de 10 manches', () => {
@@ -350,7 +350,7 @@ describe('mode Cache-cache', () => {
     t.room.scores = [1, 2];
     t.until(() => t.room.phase === 'matchEnd', 20);
     expect(t.room.matchWinner).toBe(1);
-    expect(t.room.scores).toEqual([1, 3]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([1, 3]);
 
     const u = setup();
     u.until(() => u.room.round === 1 && u.room.phase === 'playing');
@@ -442,7 +442,7 @@ describe('Cache-cache : flashbang', () => {
     const back = t.snaps[0]!.players[t.hider()]!;
     expect(back.f & SNAP_FLAG.hidden).toBe(0);
     expect(back.x).toBeCloseTo(hd.x, 3);
-    expect(back.d).toBe(t.hs().disguise);
+    expect(back.d).toBe(t.hs().disguise[t.hider()]);
     // Recharge terminée : une nouvelle flashbang part.
     expect(t.until(() => t.snaps[1]!.hs!.fc === 0, 2)).toBe(true);
     throwFlash(t);

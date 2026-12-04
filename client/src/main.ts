@@ -228,7 +228,7 @@ async function boot(): Promise<void> {
   socket.socket.on('room:state', (s) => {
     const prevPhase = room?.phase;
     room = s;
-    if (prevPhase === 'matchEnd' && s.phase === 'lobby') toasts.show('Un nouvel adversaire a rejoint la salle !', 'ok');
+    if (prevPhase === 'matchEnd' && s.phase === 'lobby') toasts.show('Retour au salon : un joueur a rejoint la salle !', 'ok');
     routeByState(s);
   });
   socket.socket.on('room:closed', ({ reason }) => {

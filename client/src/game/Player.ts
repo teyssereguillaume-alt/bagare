@@ -105,7 +105,7 @@ export class RemotePlayer {
   private stepT = 0;
   lastWeapon = -1;
 
-  constructor(slot: 0 | 1, outline: boolean) {
+  constructor(readonly slot: number, outline: boolean) {
     this.avatar = new CharacterAvatar(slot, outline);
   }
 

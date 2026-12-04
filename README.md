@@ -1,13 +1,13 @@
 # DUEL ZONE
 
-**FPS multijoueur 1 contre 1, style cartoon 3D, jouable directement dans le navigateur.**
+**FPS multijoueur de 2 à 5 joueurs (chacun pour soi), style cartoon 3D, jouable directement dans le navigateur.**
 
-Deux joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
+De deux à cinq joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
 base spatiale ou désert, dans l'un des **7 modes de jeu** (duel en manches, match à
 mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache). Aucune installation pour
 les joueurs : un lien suffit.
 
-- Salles privées avec un **code de 6 caractères** (2 joueurs maximum)
+- Salles privées avec un **code de 6 caractères** (**2 à 5 joueurs**, chacun pour soi ; la Chasse se joue à 2)
 - **4 arènes** jouables et **7 modes de jeu**, choisis dans le salon avant la partie
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
 - **Serveur autoritaire** (simulation à 60 Hz, 20 instantanés réseau/s) : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
@@ -72,12 +72,35 @@ Le serveur Express sert alors le jeu **et** les WebSockets sur le même port.
 ## 3. Comment jouer
 
 1. **CRÉER UNE SALLE** : choisissez un pseudo, un code de 6 caractères s'affiche.
-2. Envoyez le code (ou le lien, bouton *COPIER LE LIEN*) à votre adversaire.
-3. Il clique sur **REJOINDRE UNE SALLE** et saisit le code (le lien pré-remplit le code).
+2. Envoyez le code (ou le lien, bouton *COPIER LE LIEN*) à vos adversaires (jusqu'à 4).
+3. Chacun clique sur **REJOINDRE UNE SALLE** et saisit le code (le lien pré-remplit le code).
 4. Dans le salon, l'un ou l'autre choisit le **mode de jeu** et l'**arène** (l'arène
-   choisie s'affiche en fond). Changer de mode ou d'arène remet les deux joueurs
+   choisie s'affiche en fond). Changer de mode ou d'arène remet tous les joueurs
    « pas prêts », pour que personne ne lance une partie qu'il n'a pas vue.
-5. Les deux joueurs cliquent sur **PRÊT !** : compte à rebours de 3 secondes, puis combat.
+5. Quand **tous** les joueurs (2 à 5) ont cliqué sur **PRÊT !** : compte à rebours de
+   3 secondes, puis combat.
+
+### Parties à plusieurs (3 à 5 joueurs)
+
+- **Chacun pour soi** dans tous les modes, sauf la **Chasse** qui reste un face-à-face
+  à **2 joueurs** : sa carte est grisée dans le salon dès qu'un 3ᵉ joueur est là, et si
+  un 3ᵉ joueur arrive alors qu'elle est choisie, le salon repasse en duel classique.
+- Chaque joueur a sa couleur (orange, bleu, vert, violet, rose), reprise dans le salon,
+  le tableau des scores en haut de l'écran, le fil des éliminations et le classement.
+- On ne rejoint pas un match en cours : la salle accepte de nouveaux joueurs au salon.
+- **Modes à manches** (classique, snipers) : la manche revient au **dernier debout** ;
+  les joueurs éliminés attendent la fin de la manche. Fin du temps : le joueur debout
+  avec le plus de vie gagne la manche (égalité : aucun point).
+- **Modes à réapparition** : chaque élimination rapporte un point à son auteur.
+  Roi de la colline : zone **contestée** dès que deux joueurs ou plus s'y trouvent.
+- **Tirs** : chaque balle (ou plomb) s'arrête sur le premier joueur qu'elle rencontre ;
+  roquettes et grenades touchent tout le monde dans leur rayon.
+- **Cache-cache** : **un chercheur contre tous les autres** (voir plus bas).
+- **Déconnexion** d'un joueur : tout le monde est en pause (30 s pour revenir). S'il ne
+  revient pas, ou s'il quitte, il est retiré du match, qui continue sans lui ; s'il ne
+  reste qu'un joueur, celui-ci gagne par abandon.
+- Apparitions : à deux, les points face à face habituels ; à plus de deux, les
+  6 points d'apparition de l'arène sont répartis entre les joueurs.
 
 Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou saisir un code.
 
@@ -142,7 +165,7 @@ ne peut donc pas le révéler.
 
 ### Modes de jeu
 
-Le mode se choisit dans le salon (comme l'arène, il est commun aux deux joueurs). Ses
+Le mode se choisit dans le salon (comme l'arène, il est commun à tous les joueurs). Ses
 réglages sont centralisés dans `shared/constants/modes.ts`.
 
 | Mode | Principe | Victoire | Durée |
@@ -152,8 +175,8 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 👑 **Roi de la colline** | Rester **seul** dans la zone rapporte 1 point par seconde | 60 points | 5 min |
 | 🔫 **Course aux armes** | Arme imposée, qui change toutes les 2 éliminations | 10 éliminations | 5 min |
 | 🎯 **Duel de snipers** | Longue-vue pour tous, toute touche est fatale, pas de trousses | 5 manches gagnées | Manches de 60 s |
-| 🦌 **Chasse** | Tour par tour : un chasseur debout au sniper, une proie à quatre pattes derrière un muret | 100 points | Tours de 3 s + 15 s (40 tours au plus) |
-| 🙈 **Cache-cache** | L'un se déguise en objet de l'arène, l'autre le cherche et doit lui tirer dessus | 3 manches gagnées | 20 s pour se cacher + 3 min de recherche |
+| 🦌 **Chasse** (2 joueurs) | Tour par tour : un chasseur debout au sniper, une proie à quatre pattes derrière un muret | 100 points | Tours de 3 s + 15 s (40 tours au plus) |
+| 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
   éliminé réapparaît au bout de 3 s au point d'apparition le plus éloigné de
@@ -166,7 +189,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 - **Roi de la colline** : la zone (anneau lumineux et colonne de lumière, repère à
   l'écran quand elle est hors champ) se déplace toutes les 25 s entre des
   emplacements tirés au sort et leur symétrique, pour qu'aucun camp ne soit avantagé.
-  Si les deux joueurs sont dans la zone, elle est **contestée** : personne ne marque.
+  Si plusieurs joueurs sont dans la zone, elle est **contestée** : personne ne marque.
   Les éliminations ne rapportent pas de points, mais libèrent la zone.
 - **Course aux armes** : fusil d'assaut → fusil à pompe → sniper → lance-roquettes →
   pistolet. Le changement d'arme (1 à 5, molette) est désactivé ; le HUD affiche
@@ -191,8 +214,10 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
   plus de 40 points d'avance (le second ne peut plus le rattraper). Pas d'atout, de
   grenade ni de trousse dans ce mode ; après 40 tours, le meilleur score gagne
   (égalité : match nul).
-- **Cache-cache** : se joue dans l'arène choisie. À chaque manche, l'un se cache,
-  l'autre cherche (premier chercheur tiré au sort, rôles échangés à chaque manche).
+- **Cache-cache** : se joue dans l'arène choisie. À chaque manche, **un joueur
+  cherche et tous les autres se cachent** (premier chercheur tiré au sort, puis le
+  rôle passe au joueur suivant à chaque manche). À deux, c'est un duel classique de
+  cache-cache.
   1. **Cachette (20 s)** : le chercheur a les **yeux bandés** (écran noir, il ne peut
      pas bouger). Le joueur caché prend l'apparence d'un **objet de l'arène** tiré au
      hasard (peluche, canard, tonneau, caisse, robot, fusée, banc, lampadaire, cactus,
@@ -202,8 +227,8 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
      tir qui ne touche pas le joueur caché lui coûte **4 PV** : on ne peut pas arroser
      tous les décors.
   - Bouton **E** du joueur caché : nouvel objet au hasard, puis **30 s de recharge**.
-  - **Indice toutes les 20 s** : une onde indique au chercheur la **direction** du
-    joueur caché, pas sa position : des arcs lumineux arrivent vers lui de ce côté,
+  - **Indice toutes les 20 s** : une onde indique au chercheur la **direction** de
+    chaque joueur encore caché (une onde et une flèche par joueur), pas sa position : des arcs lumineux arrivent vers lui de ce côté,
     une flèche « ONDE » autour du viseur pointe dans cette direction pendant 4 s (elle
     suit la caméra) et un « bip » vient du même côté. Aucune distance n'est donnée.
     Le joueur caché voit une petite onde partir de ses pieds : il sait que le
@@ -216,11 +241,14 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
     joueur caché, qui peut changer de cachette. Elle ne fait pas de dégâts et
     n'aveugle jamais celui qui la lance. Attention : le chercheur voit la flashbang
     arriver, donc d'où elle vient.
-  - Le chercheur gagne la manche s'il élimine le joueur caché ; le joueur caché la
-    gagne s'il tient 3 minutes, ou si le chercheur épuise sa vie en tirs ratés.
-  - Premier à **3 manches**. Comme en chasse, chacun cherche autant de fois que
-    l'autre (la victoire se décide après une paire de manches, sauf retard
-    impossible à rattraper). Après 10 manches : meilleur score, sinon match nul.
+  - **Points** : le chercheur marque **1 point par joueur trouvé** ; chaque joueur
+    **jamais trouvé** marque **1 point** à la fin de la manche (3 minutes écoulées, ou
+    chercheur à court de vie à force de tirs ratés). La manche s'arrête dès que tous
+    les joueurs cachés sont trouvés. Un joueur trouvé regarde la fin de la manche.
+  - Premier à **3 points**. Pour l'équité, chacun cherche autant de fois que les
+    autres : la victoire se décide quand tout le monde a cherché, sauf si le meneur
+    ne peut plus être rattrapé dans les manches restantes du tour. Au plus 10
+    manches (arrondi à un tour complet) : meilleur score, sinon match nul.
 
 ### Règles
 
@@ -230,14 +258,15 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
   touche gagne la manche. Si personne ne touche, le joueur avec le plus de vie gagne
   (égalité parfaite : aucun point).
 - Deux éliminations au même instant donnent une égalité (aucun point).
-- Premier à **5 manches** gagnées. Ensuite : **REVANCHE** (les deux joueurs doivent
-  accepter, même mode et même arène), **MODE / ARÈNE** (retour au salon des deux
+- Premier à **5 manches** gagnées. Ensuite : **REVANCHE** (tous les joueurs doivent
+  accepter, même mode et même arène), **MODE / ARÈNE** (retour au salon de tous les
   joueurs) ou
   **QUITTER**.
 - Déconnexion : la partie se met en pause et le joueur dispose de **30 secondes** pour
-  revenir (rechargement de la page compris). Au-delà, il perd par abandon.
-- Quitter volontairement la partie compte comme un abandon. Le joueur restant peut
-  attendre un nouvel adversaire dans la même salle.
+  revenir (rechargement de la page compris). Au-delà, il est retiré du match (à deux :
+  il perd par abandon).
+- Quitter volontairement la partie compte comme un abandon. Les joueurs restants
+  peuvent attendre de nouveaux joueurs dans la même salle.
 
 ### Armes
 
@@ -269,6 +298,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:modes` | Modes de jeu joués dans deux vrais navigateurs (voir §6) |
 | `npm run test:hunt` | Mode Chasse joué dans deux vrais navigateurs (voir §6) |
 | `npm run test:cache` | Mode Cache-cache joué dans deux vrais navigateurs (voir §6) |
+| `npm run test:multi` | Partie à 4 puis cache-cache à 3, dans quatre vrais navigateurs (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -313,7 +343,7 @@ Socket.IO à un vrai serveur :
 - **Sécurité** : codes de salle, nettoyage des pseudos, validation des paquets
   d'entrées, limitation de débit, contrôle des origines, compteur de connexions par IP.
 - **Intégration** : `/health`, origine refusée, création et jonction de salle, code
-  invalide, salle complète (3ᵉ joueur refusé), double entrée refusée, isolation de
+  invalide, salle complète (6ᵉ joueur refusé), double entrée refusée, isolation de
   plusieurs salles simultanées, match complet jusqu'à 5 manches avec mort subite,
   revanche, déconnexion puis reconnexion, double connexion (ancien onglet remplacé),
   abandon, nouvel adversaire dans la salle libérée, anti-triche (vitesse de
@@ -350,6 +380,16 @@ Socket.IO à un vrai serveur :
   au chasseur puis visible par un trou, la proie ne peut pas tirer, temps écoulé,
   règle de victoire et dernière chance, match nul après 40 tours, pause pendant un
   tour, aucun atout / grenade / trousse.
+- **Parties à plusieurs** (`tests/multiplayer.test.ts`, 13 tests) : salon à 4 (le
+  match attend que tous soient prêts, tous y participent, apparitions distinctes,
+  personne ne rejoint en cours de match), salle pleine à 5, Chasse refusée à 3 et
+  salon ramené au mode par défaut quand un 3ᵉ joueur arrive, balle arrêtée par le
+  premier joueur rencontré, classique à 3 (manche au dernier debout), match à mort à
+  4 (point à l'auteur de l'élimination), colline contestée à 3, départ en cours de
+  match (le match continue, puis victoire par abandon du dernier), pause tant que
+  tous ne sont pas reconnectés, cache-cache à 3 (un déguisement par joueur caché,
+  une direction d'onde par joueur caché, +1 par joueur trouvé, +1 au survivant,
+  rotation du chercheur, victoire seulement quand le meneur ne peut plus être rattrapé).
 - **Cache-cache** (`tests/hideseek.test.ts`, 17 tests) : catalogue de déguisements de
   chaque arène tiré de ses propres décors (identique client / serveur), hitbox de
   l'objet tournée avec le joueur, prédiction du client (déguisé : on bouge, on saute,
@@ -409,6 +449,17 @@ l'objet (manche gagnée,
 victoire 3-0. Pour ne pas attendre 20 s et 3 min, les échéances sont avancées côté
 serveur, et les joueurs sont placés face à face pour le tir. Captures `22` à `28`.
 
+`npm run test:multi` ouvre **quatre navigateurs** : salon à 4 (grille des joueurs,
+Chasse grisée), duel classique à 4 (chacun voit ses trois adversaires, tableau des
+scores à 4 cases, une élimination ne termine pas la manche, fil des éliminations chez
+un troisième joueur), un joueur ferme son onglet (pause pour tous, puis reprise à
+trois quand le délai de reconnexion est écoulé — ce délai est déclenché côté serveur
+pour ne pas attendre 30 s), fin de match (VICTOIRE / DÉFAITE, classement à trois
+lignes, scène de victoire), puis cache-cache à trois (un chercheur, deux joueurs
+déguisés, deux ondes et deux flèches, un joueur trouvé pendant que l'autre reste
+caché, +1 au survivant, le rôle de chercheur passe au joueur suivant). Captures `40`
+à `48`.
+
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
@@ -417,6 +468,7 @@ npm run test:e2e
 npm run test:modes
 npm run test:hunt
 npm run test:cache
+npm run test:multi
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -484,7 +536,7 @@ vous, après vous être authentifié sur GitHub (navigateur, `gh auth login` ou 
 cd duel-zone
 git init
 git add .
-git commit -m "DUEL ZONE : FPS multijoueur 1v1"
+git commit -m "DUEL ZONE : FPS multijoueur (2 à 5 joueurs)"
 git branch -M main
 
 # Créez d'abord un dépôt VIDE sur https://github.com/new (sans README ni .gitignore),
@@ -659,7 +711,15 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
 
 - Le mode et l'arène se choisissent dans le salon : ils ne changent pas pendant un
   match. Après le match, **REVANCHE** rejoue le même mode dans la même arène et
-  **MODE / ARÈNE** ramène les deux joueurs au salon.
+  **MODE / ARÈNE** ramène tous les joueurs au salon.
+- Parties à plusieurs : pas d'équipes (chacun pour soi uniquement) ; la Chasse reste
+  à 2 joueurs ; on ne rejoint pas un match déjà commencé. Les arènes ont été dessinées
+  pour des duels : à 5, elles sont plus encombrées, et les apparitions (6 points par
+  arène) peuvent tomber près d'un adversaire. L'équilibre à 3, 4 ou 5 joueurs
+  (notamment le cache-cache : points, durées, ondes) n'a été testé que par des robots,
+  pas par de vrais joueurs.
+- Chaque joueur supplémentaire ajoute de la charge (rendu et réseau) : sur une petite
+  machine, préférer la qualité « Basse » à 5 joueurs.
 - Les modes à réapparition n'ont pas de protection d'apparition : le point
   d'apparition le plus éloigné et hors de vue de l'adversaire est choisi à la place.
 - Chasse : la balle traverse le muret mais pas le reste du décor ; un trou se voit mal

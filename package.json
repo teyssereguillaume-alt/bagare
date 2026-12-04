@@ -22,6 +22,7 @@
     "test:modes": "tsx --tsconfig tests/tsconfig.json scripts/e2e-modes.ts",
     "test:hunt": "tsx --tsconfig tests/tsconfig.json scripts/e2e-hunt.ts",
     "test:cache": "tsx --tsconfig tests/tsconfig.json scripts/e2e-hideseek.ts",
+    "test:multi": "tsx --tsconfig tests/tsconfig.json scripts/e2e-multi.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

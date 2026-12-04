@@ -21,55 +21,96 @@ export interface PelletResult {
   hit: boolean;
   head: boolean;
   damage: number;
+  /** Joueur touché par ce plomb (-1 : aucun). */
+  victim: number;
+}
+
+/** Dégâts infligés à un joueur par un tir (tous plombs confondus). */
+export interface VictimHit {
+  slot: number;
+  damage: number;
+  headshot: boolean;
+  /** Premier point d'impact sur ce joueur. */
+  hitPoint: Vec3;
 }
 
 export interface HitscanResult {
   origin: Vec3;
   pellets: PelletResult[];
+  /** Dégâts totaux (toutes cibles). */
   totalDamage: number;
-  headshot: boolean;
-  /** Point d'impact représentatif sur la cible. */
-  hitPoint: Vec3 | null;
+  /** Joueurs touchés, dans l'ordre du premier impact. */
+  victims: VictimHit[];
 }
 
+/** Test d'impact d'un rayon contre une cible : distance (et tête), ou null. */
+export type HitTest = (o: Vec3, d: Vec3, maxDist: number) => { dist: number; head: boolean } | null;
+
+/** Cible possible d'un tir : emplacement et test d'impact (silhouette, déguisement…). */
+export interface HitTarget {
+  slot: number;
+  test: HitTest;
+}
+
+/** Cible à la silhouette d'un joueur debout (centre de capsule `pos`). */
+export function bodyTarget(slot: number, pos: Vec3): HitTarget {
+  return { slot, test: (o, d, max) => rayPlayer(o, d, max, pos) };
+}
+
+/**
+ * Tir instantané : chaque plomb s'arrête sur le premier obstacle, décor ou
+ * joueur (le plus proche des cibles sur sa trajectoire).
+ */
 export function resolveHitscan(
   physics: PhysicsWorld,
   shooter: SimState,
   weapon: WeaponConfig,
-  target: Vec3 | null,
+  targets: readonly HitTarget[],
   rand: () => number,
-  /** Test d'impact personnalisé (cache-cache : hitbox du déguisement) à la place de la silhouette. */
-  hitTest?: (o: Vec3, d: Vec3, maxDist: number) => { dist: number; head: boolean } | null,
 ): HitscanResult {
   const origin = eyePosition(shooter);
   const aim = aimDirection(shooter.yaw, shooter.pitch) as Vec3;
   const hSpeed = Math.hypot(shooter.vx, shooter.vz);
   const spread = effectiveSpread(weapon, shooter.aiming, hSpeed, shooter.grounded);
   const pellets: PelletResult[] = [];
-  let total = 0;
-  let headshot = false;
-  let hitPoint: Vec3 | null = null;
+  const victims: VictimHit[] = [];
+  const raw = new Map<number, number>();
   for (let i = 0; i < weapon.pellets; i++) {
     const dir = spreadDirection(aim, spread, rand);
     const wall = physics.raycast(origin, dir, weapon.rangeMax);
     const maxD = wall ? wall.dist : weapon.rangeMax;
-    const ph = hitTest ? hitTest(origin, dir, maxD) : target ? rayPlayer(origin, dir, maxD, target) : null;
-    if (ph) {
-      const base = damageAtDistance(weapon, ph.dist);
-      const dmg = base * (ph.head ? weapon.headMultiplier : 1);
-      total += dmg;
-      if (ph.head) headshot = true;
-      const end: Vec3 = [origin[0] + dir[0] * ph.dist, origin[1] + dir[1] * ph.dist, origin[2] + dir[2] * ph.dist];
-      hitPoint ??= end;
-      pellets.push({ end, hit: true, head: ph.head, damage: dmg });
+    let best: { dist: number; head: boolean } | null = null;
+    let bestSlot = -1;
+    for (const t of targets) {
+      const ph = t.test(origin, dir, best ? best.dist : maxD);
+      if (ph && (!best || ph.dist < best.dist)) {
+        best = ph;
+        bestSlot = t.slot;
+      }
+    }
+    if (best) {
+      const base = damageAtDistance(weapon, best.dist);
+      const dmg = base * (best.head ? weapon.headMultiplier : 1);
+      const end: Vec3 = [origin[0] + dir[0] * best.dist, origin[1] + dir[1] * best.dist, origin[2] + dir[2] * best.dist];
+      let v = victims.find((x) => x.slot === bestSlot);
+      if (!v) {
+        v = { slot: bestSlot, damage: 0, headshot: false, hitPoint: end };
+        victims.push(v);
+      }
+      raw.set(bestSlot, (raw.get(bestSlot) ?? 0) + dmg);
+      if (best.head) v.headshot = true;
+      pellets.push({ end, hit: true, head: best.head, damage: dmg, victim: bestSlot });
     } else {
-      const end: Vec3 = wall
-        ? wall.point
-        : [origin[0] + dir[0] * maxD, origin[1] + dir[1] * maxD, origin[2] + dir[2] * maxD];
-      pellets.push({ end, hit: false, head: false, damage: 0 });
+      const end: Vec3 = wall ? wall.point : [origin[0] + dir[0] * maxD, origin[1] + dir[1] * maxD, origin[2] + dir[2] * maxD];
+      pellets.push({ end, hit: false, head: false, damage: 0, victim: -1 });
     }
   }
-  return { origin, pellets, totalDamage: Math.round(total), headshot, hitPoint };
+  let total = 0;
+  for (const v of victims) {
+    v.damage = Math.round(raw.get(v.slot) ?? 0);
+    total += v.damage;
+  }
+  return { origin, pellets, totalDamage: total, victims };
 }
 
 /** Dégâts d'explosion reçus par un joueur (0 si hors de portée ou abrité). */

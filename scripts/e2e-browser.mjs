@@ -117,16 +117,24 @@ try {
   check('Choix de la classe synchronisé dans le salon', (selClassA ?? '').includes('Discrète') && badgesB.join('|').includes('DISCRÈTE') && badgesB.join('|').includes('SUPPORT'), badgesB.join(' / '));
   await A.page.screenshot({ path: `${shots}/02a-lobby-classes.png` });
 
-  // ---- Troisième joueur refusé
+  // ---- Troisième joueur : accepté (jusqu'à 5), la Chasse (2 joueurs) se grise, puis il repart
   const C = await mk('C');
   await C.page.goto(`${base}/?salle=${code}`);
   await C.page.waitForSelector('#boot', { state: 'detached', timeout: 30000 });
   await until(C.page, () => document.querySelector('.status-pill')?.textContent?.includes('connecté'), 10000, 'connexion C');
   await C.page.locator('.dialog input[type=text]').nth(1).fill('Charlie');
   await C.page.getByRole('button', { name: 'REJOINDRE', exact: true }).click();
-  await C.page.waitForFunction(() => document.querySelector('.dialog .error-text')?.textContent?.length > 0);
-  const errC = await C.page.locator('.dialog .error-text').textContent();
-  check('Un troisième joueur est refusé (salle complète)', !!errC && errC.includes('complète'), errC ?? '');
+  await C.page.waitForSelector('.lobby .code');
+  await until(A.page, () => document.querySelectorAll('.lobby .pcard:not(.empty)').length === 3, 5000, 'trois joueurs');
+  const huntLocked = await A.page.evaluate(() => {
+    const c = document.querySelector('.mode-card.mode-hunt');
+    return !!c && c.classList.contains('locked') && c.disabled;
+  });
+  await A.page.screenshot({ path: `${shots}/02b-lobby-3-joueurs.png` });
+  check('Un troisième joueur rejoint le salon ; la Chasse (2 joueurs) est grisée', huntLocked);
+  await C.page.getByRole('button', { name: 'QUITTER LA SALLE' }).click();
+  await until(A.page, () => document.querySelectorAll('.lobby .pcard:not(.empty)').length === 2 && !document.querySelector('.mode-card.mode-hunt')?.classList.contains('locked'), 5000, 'C reparti');
+  check('Il quitte la salle : retour à deux, Chasse de nouveau disponible', true);
   await C.page.context().close();
 
   // ---- Choix de l'arène : B est prêt, A choisit la ville miniature

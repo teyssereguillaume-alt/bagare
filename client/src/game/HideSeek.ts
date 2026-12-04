@@ -3,6 +3,7 @@
  * du joueur caché pour le chercheur, petite onde autour du joueur caché).
  */
 import * as THREE from 'three';
+import { MAX_PLAYERS } from '@shared/constants/game';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { disguiseRotY, disguisesFor } from '@shared/sim/disguise';
 import type { MapDef } from '@shared/maps/types';
@@ -34,7 +35,7 @@ export class HideSeekVisuals {
 
   constructor() {
     this.group.name = 'hide-seek';
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < MAX_PLAYERS; i++) {
       const root = new THREE.Group();
       root.visible = false;
       root.name = `disguise-slot-${i}`;

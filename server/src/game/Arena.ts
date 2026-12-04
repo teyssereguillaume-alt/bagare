@@ -44,9 +44,10 @@ import {
   type ShotEvent,
   type Snapshot,
   type ZoneSnap,
+  SLOTS,
 } from '@shared/types/protocol';
 import { shotRandom } from '@shared/sim/spread';
-import { eyePosition, explosionDamage, resolveHitscan, spreadDirection } from './Combat';
+import { bodyTarget, eyePosition, explosionDamage, resolveHitscan, spreadDirection, type HitTarget } from './Combat';
 import { LagHistory } from './LagHistory';
 import { ServerPlayer } from './ServerPlayer';
 
@@ -86,20 +87,20 @@ export interface HuntShotResult {
 export interface HideSeekState {
   seeker: PlayerSlot;
   step: HideSeekStep;
-  /** Déguisement du joueur caché (index dans le catalogue de l'arène). */
-  disguise: number;
-  /** Heure serveur à laquelle le bouton de déguisement est de nouveau disponible. */
-  disguiseReadyAt: number;
+  /** Déguisement de chaque joueur caché (index dans le catalogue de l'arène ; -1 : chercheur). */
+  disguise: number[];
+  /** Heure serveur à laquelle le bouton de déguisement de chacun est de nouveau disponible. */
+  disguiseReadyAt: number[];
   /** Heure serveur du prochain indice (0 : aucun) et nombre d'indices donnés. */
   nextHint: number;
   hints: number;
-  /** Heure serveur à laquelle la flashbang est de nouveau disponible. */
-  flashReadyAt: number;
+  /** Heure serveur à laquelle la flashbang de chacun est de nouveau disponible. */
+  flashReadyAt: number[];
   /** Heure serveur de fin d'aveuglement du chercheur (0 : jamais aveuglé) et durée (ms serveur). */
   blindUntil: number;
   blindMs: number;
-  /** Position du joueur caché au moment de l'aveuglement (seule envoyée au chercheur aveuglé). */
-  blindSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null;
+  /** Position de chaque joueur caché au moment de l'aveuglement (seule envoyée au chercheur aveuglé). */
+  blindSeen: (Pose | null)[];
 }
 
 /** État du mode Chasse dans l'arène (murets, trous, tour en cours). */
@@ -110,6 +111,8 @@ export interface HuntState {
   step: HuntStep;
   turn: number;
 }
+
+type Pose = { x: number; y: number; z: number; yaw: number; pitch: number };
 
 /** Coordonnée arrondie au millimètre (identique côté client après transmission). */
 const mm = (v: number): number => Math.round(v * 1000) / 1000;
@@ -147,13 +150,13 @@ interface BlastConfig {
   selfDamageFactor: number;
 }
 
-const OTHER: Record<PlayerSlot, PlayerSlot> = { 0: 1, 1: 0 };
 /** Arme du mode Chasse : le sniper. */
 const HUNT_WEAPON = 3;
 
 export class Arena {
   readonly physics: PhysicsWorld;
-  readonly players: [ServerPlayer, ServerPlayer] = [new ServerPlayer(0), new ServerPlayer(1)];
+  /** Un joueur par emplacement ; seuls les joueurs actifs (`inGame`) participent. */
+  readonly players: ServerPlayer[] = SLOTS.map((s) => new ServerPlayer(s));
   readonly history = new LagHistory();
   private projectiles: Projectile[] = [];
   private grenades: Grenade[] = [];
@@ -190,6 +193,46 @@ export class Arena {
     private readonly events: ArenaEvents,
   ) {
     this.physics = new PhysicsWorld(map);
+    this.setActive([0, 1]);
+  }
+
+  /** Joueurs de la partie (emplacements occupés au début du match). */
+  setActive(slots: readonly PlayerSlot[]): void {
+    for (const p of this.players) {
+      p.active = slots.includes(p.slot);
+      if (!p.active) {
+        p.sim.alive = false;
+        p.sim.frozen = true;
+        p.hp = 0;
+        p.clearQueue();
+      }
+    }
+  }
+
+  /** Retire un joueur en cours de partie (départ) : il n'est plus simulé ni visible. */
+  deactivate(slot: PlayerSlot): void {
+    const p = this.players[slot]!;
+    if (!p.active) return;
+    if (p.abilityT > 0) this.endAbility(p);
+    p.active = false;
+    p.sim.alive = false;
+    p.sim.frozen = true;
+    p.hp = 0;
+    p.clearQueue();
+  }
+
+  /** Joueurs actifs, dans l'ordre des emplacements. */
+  get inGame(): ServerPlayer[] {
+    return this.players.filter((p) => p.active);
+  }
+
+  get activeSlots(): PlayerSlot[] {
+    return this.inGame.map((p) => p.slot);
+  }
+
+  /** Mode Chasse (à deux) : l'autre joueur. */
+  private opponentOf(slot: PlayerSlot): ServerPlayer {
+    return this.inGame.find((p) => p.slot !== slot) ?? this.players[slot === 0 ? 1 : 0]!;
   }
 
   /** Permet des tests déterministes. */
@@ -203,7 +246,7 @@ export class Arena {
 
   /** Début de match : grenades rendues. */
   resetForMatch(): void {
-    for (const p of this.players) p.grenades = this.mode.hunt || this.mode.hideSeek ? 0 : GRENADE.perMatch;
+    for (const p of this.inGame) p.grenades = this.mode.hunt || this.mode.hideSeek ? 0 : GRENADE.perMatch;
     this.hideSeek = null;
     this.hunt = this.mode.hunt ? { walls: createHuntWalls(), holes: [], shooter: 0, step: 'hide', turn: 0 } : null;
   }
@@ -214,8 +257,15 @@ export class Arena {
     return disguisesFor(this.map);
   }
 
-  get hider(): ServerPlayer | null {
-    return this.hideSeek ? this.players[OTHER[this.hideSeek.seeker]] : null;
+  /** Joueurs cachés de la manche (tous sauf le chercheur), trouvés ou non. */
+  get hiders(): ServerPlayer[] {
+    const h = this.hideSeek;
+    return h ? this.inGame.filter((p) => p.slot !== h.seeker) : [];
+  }
+
+  /** Joueurs cachés pas encore trouvés. */
+  get hidersLeft(): ServerPlayer[] {
+    return this.hiders.filter((p) => p.sim.alive);
   }
 
   /** Tire un déguisement au hasard, différent de `except`. */
@@ -237,16 +287,17 @@ export class Arena {
     this.hideSeek = {
       seeker,
       step: 'hide',
-      disguise: this.randomDisguise(-1),
-      disguiseReadyAt: nowMs,
+      disguise: SLOTS.map(() => -1),
+      disguiseReadyAt: SLOTS.map(() => nowMs),
       nextHint: 0,
       hints: 0,
-      flashReadyAt: nowMs,
+      flashReadyAt: SLOTS.map(() => nowMs),
       blindUntil: 0,
       blindMs: 0,
-      blindSeen: null,
+      blindSeen: SLOTS.map(() => null),
     };
-    for (const p of this.players) {
+    for (const p of this.inGame) if (p.slot !== seeker) this.hideSeek.disguise[p.slot] = this.randomDisguise(-1);
+    for (const p of this.inGame) {
       const s = p.sim;
       if (p.slot === seeker) {
         s.stance = STANCE.free;
@@ -277,7 +328,7 @@ export class Arena {
   applyHideSeekStep(): void {
     const h = this.hideSeek;
     if (!h) return;
-    for (const p of this.players) {
+    for (const p of this.inGame) {
       p.sim.frozen = p.slot === h.seeker && h.step === 'hide';
       if (p.sim.frozen) p.sim.aiming = false;
     }
@@ -288,8 +339,10 @@ export class Arena {
   shiftHideSeek(ms: number): void {
     const h = this.hideSeek;
     if (!h) return;
-    h.disguiseReadyAt += ms;
-    h.flashReadyAt += ms;
+    for (const i of SLOTS) {
+      h.disguiseReadyAt[i]! += ms;
+      h.flashReadyAt[i]! += ms;
+    }
     if (h.nextHint > 0) h.nextHint += ms;
     if (h.blindUntil > 0) h.blindUntil += ms;
   }
@@ -303,16 +356,16 @@ export class Arena {
   /** Touche G du joueur caché : lance une flashbang (pendant la recherche, recharge de 15 s). */
   private tryFlash(p: ServerPlayer): void {
     const h = this.hideSeek!;
-    if (p.slot === h.seeker || h.step !== 'seek' || !this.canAct(p) || this.now < h.flashReadyAt) return;
-    h.flashReadyAt = this.now + HIDESEEK.flashCooldown * 1000 * this.timeScale;
+    if (p.slot === h.seeker || h.step !== 'seek' || !this.canAct(p) || this.now < h.flashReadyAt[p.slot]!) return;
+    h.flashReadyAt[p.slot] = this.now + HIDESEEK.flashCooldown * 1000 * this.timeScale;
     this.launchGrenade(p, true);
   }
 
   /**
    * Éclair de la flashbang : le chercheur est aveuglé s'il voit l'éclair (rien
-   * entre l'éclair et ses yeux, à portée). Le joueur caché n'est pas ébloui.
+   * entre l'éclair et ses yeux, à portée). Les joueurs cachés ne sont pas éblouis.
    */
-  private flashBang(center: Vec3): void {
+  private flashBang(center: Vec3, by: PlayerSlot): void {
     const h = this.hideSeek;
     if (!h) return;
     const sk = this.players[h.seeker];
@@ -321,26 +374,30 @@ export class Arena {
     const blinded = sk.sim.alive && h.step === 'seek' && d <= HIDESEEK.flashRange && this.physics.lineOfSight(center, eye);
     const ms = HIDESEEK.flashBlind * 1000 * this.timeScale;
     if (blinded) {
-      const hd = this.players[OTHER[h.seeker]].sim;
-      // Si l'éclair le surprend en pleine vue, il garde l'image du dernier endroit vu.
-      if (!this.seekerBlind()) h.blindSeen = { x: hd.x, y: hd.y, z: hd.z, yaw: hd.yaw, pitch: hd.pitch };
+      // Si l'éclair le surprend en pleine vue, il garde l'image du dernier endroit où il a vu chacun.
+      if (!this.seekerBlind()) {
+        for (const p of this.hiders) {
+          const s = p.sim;
+          h.blindSeen[p.slot] = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
+        }
+      }
       h.blindUntil = this.now + ms;
       h.blindMs = ms;
     }
-    this.events.flash?.({ pos: center, blinded, dur: blinded ? ms / 1000 : 0 });
+    this.events.flash?.({ by, pos: center, blinded, dur: blinded ? ms / 1000 : 0 });
   }
 
   /** Touche E du joueur caché : nouveau déguisement au hasard (recharge de 30 s). */
   private tryDisguise(p: ServerPlayer): void {
     const h = this.hideSeek!;
-    if (p.slot === h.seeker || !this.canAct(p) || this.now < h.disguiseReadyAt) return;
-    h.disguise = this.randomDisguise(h.disguise);
-    h.disguiseReadyAt = this.now + HIDESEEK.disguiseCooldown * 1000 * this.timeScale;
+    if (p.slot === h.seeker || !this.canAct(p) || this.now < h.disguiseReadyAt[p.slot]!) return;
+    h.disguise[p.slot] = this.randomDisguise(h.disguise[p.slot]!);
+    h.disguiseReadyAt[p.slot] = this.now + HIDESEEK.disguiseCooldown * 1000 * this.timeScale;
   }
 
   /** Hitbox du joueur caché : celle de son déguisement, à sa position (compensée) du moment du tir. */
-  private disguiseHitTest(pos: Vec3, yaw: number): (o: Vec3, d: Vec3, max: number) => { dist: number; head: boolean } | null {
-    const def = this.disguises[this.hideSeek!.disguise]!;
+  private disguiseHitTest(slot: PlayerSlot, pos: Vec3, yaw: number): (o: Vec3, d: Vec3, max: number) => { dist: number; head: boolean } | null {
+    const def = this.disguises[Math.max(0, this.hideSeek!.disguise[slot]!)]!;
     const feet: Vec3 = [pos[0], pos[1] - CENTER_TO_FEET, pos[2]];
     return (o, d, max) => {
       const t = rayDisguise(o, d, max, feet, yaw, def);
@@ -352,17 +409,18 @@ export class Arena {
     const h = this.hideSeek;
     if (!h) return null;
     const mine = forSlot !== null && forSlot !== h.seeker;
-    const cd = mine ? Math.max(0, (h.disguiseReadyAt - nowMs) / 1000 / this.timeScale) : 0;
-    const fc = mine ? Math.max(0, (h.flashReadyAt - nowMs) / 1000 / this.timeScale) : 0;
+    const cd = mine ? Math.max(0, (h.disguiseReadyAt[forSlot]! - nowMs) / 1000 / this.timeScale) : 0;
+    const fc = mine ? Math.max(0, (h.flashReadyAt[forSlot]! - nowMs) / 1000 / this.timeScale) : 0;
     const bl = Math.max(0, (h.blindUntil - nowMs) / 1000);
     // Le chercheur ne connaît pas le déguisement tant qu'il n'a pas vu le joueur caché.
     return {
       sk: h.seeker,
       st: h.step,
-      d: mine ? h.disguise : -1,
+      d: mine ? h.disguise[forSlot]! : -1,
       cd: Math.round(cd * 10) / 10,
       nh: h.nextHint,
       fc: Math.round(fc * 10) / 10,
+      hl: this.hidersLeft.length,
       bl: Math.round(bl * 1000) / 1000,
       bd: bl > 0 ? h.blindMs / 1000 : 0,
     };
@@ -379,7 +437,7 @@ export class Arena {
     h.turn = turn;
     h.shooter = shooter;
     h.step = 'hide';
-    for (const p of this.players) {
+    for (const p of this.inGame) {
       const s = p.sim;
       s.aiming = false;
       s.sprinting = false;
@@ -409,7 +467,7 @@ export class Arena {
   applyHuntStep(): void {
     const h = this.hunt;
     if (!h) return;
-    for (const p of this.players) {
+    for (const p of this.inGame) {
       p.sim.frozen = p.slot === h.shooter ? h.step !== 'aim' : h.step === 'result';
       if (p.sim.frozen) p.sim.aiming = false;
     }
@@ -437,8 +495,8 @@ export class Arena {
     const h = this.hunt!;
     if (h.step !== 'aim' || p.slot !== h.shooter) return;
     const weapon = WEAPONS[weaponSlot]!;
-    const targetSlot = OTHER[p.slot];
-    const target = this.players[targetSlot];
+    const target = this.opponentOf(p.slot);
+    const targetSlot = target.slot;
     const latest = this.history.latestTime;
     const rt =
       renderTime !== undefined && Number.isFinite(renderTime) ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime)) : nowMs;
@@ -488,12 +546,31 @@ export class Arena {
     return { sh: h.shooter, st: h.step, n: h.turn, m: HUNT.maxTurns, h: flat };
   }
 
+  /**
+   * Points d'apparition d'une manche, un par joueur actif. À deux : la paire
+   * `pairIndex` (camps échangés si `swapSides`). À plus de deux : tous les
+   * points de la carte, en partant de cette paire, décalés à chaque manche.
+   */
+  spawnSpots(pairIndex: number, swapSides: boolean): { pos: Vec3; yaw: number }[] {
+    const pairs = this.map.spawns;
+    const n = this.inGame.length;
+    const first = pairs[pairIndex % pairs.length]!;
+    if (n <= 2) return swapSides ? [first.b, first.a] : [first.a, first.b];
+    const all: { pos: Vec3; yaw: number }[] = [];
+    for (let k = 0; k < pairs.length; k++) {
+      const pr = pairs[(pairIndex + k) % pairs.length]!;
+      all.push(...(swapSides ? [pr.b, pr.a] : [pr.a, pr.b]));
+    }
+    const out: { pos: Vec3; yaw: number }[] = [];
+    for (let i = 0; i < n; i++) out.push(all[(i + pairIndex) % all.length]!);
+    return out;
+  }
+
   /** Place les joueurs pour une nouvelle manche. */
   resetForRound(pairIndex: number, swapSides: boolean): void {
-    const pair = this.map.spawns[pairIndex % this.map.spawns.length]!;
-    const spots = swapSides ? [pair.b, pair.a] : [pair.a, pair.b];
-    for (const p of this.players) {
-      const sp = spots[p.slot]!;
+    const spots = this.spawnSpots(pairIndex, swapSides);
+    this.inGame.forEach((p, idx) => {
+      const sp = spots[idx]!;
       const s = p.sim;
       s.x = sp.pos[0];
       s.y = sp.pos[1];
@@ -516,7 +593,7 @@ export class Arena {
       p.ghost = null;
       p.radarStep = 0;
       if (GRENADE.refillEachRound) p.grenades = GRENADE.perMatch;
-    }
+    });
     this.projectiles = [];
     this.grenades = [];
     this.history.clear();
@@ -525,25 +602,30 @@ export class Arena {
   }
 
   /**
-   * Réapparition (modes continus) : au point d'apparition le plus éloigné de
-   * l'adversaire, de préférence hors de sa vue. Vie et munitions rechargées,
-   * arme imposée conservée.
+   * Réapparition (modes continus) : au point d'apparition le plus éloigné des
+   * adversaires vivants, de préférence hors de leur vue. Vie et munitions
+   * rechargées, arme imposée conservée.
    */
   respawn(slot: PlayerSlot): void {
-    const p = this.players[slot];
-    const foe = this.players[OTHER[slot]].sim;
-    const foeEye: Vec3 = [foe.x, foe.y - CENTER_TO_FEET + EYE_HEIGHT, foe.z];
+    const p = this.players[slot]!;
+    const foes = this.inGame.filter((o) => o.slot !== slot && o.sim.alive).map((o) => o.sim);
     let best: { pos: Vec3; yaw: number } | null = null;
     let bestScore = -Infinity;
     for (const pair of this.map.spawns) {
       for (const sp of [pair.a, pair.b]) {
-        const d = Math.hypot(sp.pos[0] - foe.x, sp.pos[2] - foe.z);
         const eye: Vec3 = [sp.pos[0], sp.pos[1] - CENTER_TO_FEET + EYE_HEIGHT, sp.pos[2]];
-        const dir: Vec3 = [foeEye[0] - eye[0], foeEye[1] - eye[1], foeEye[2] - eye[2]];
-        const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-        const wall = this.physics.raycast(eye, [dir[0] / len, dir[1] / len, dir[2] / len], len);
-        const hidden = wall !== null && wall.dist < len - 0.5;
-        const score = d + (hidden ? 100 : 0);
+        let near = foes.length ? Infinity : 0;
+        let seen = 0;
+        for (const foe of foes) {
+          near = Math.min(near, Math.hypot(sp.pos[0] - foe.x, sp.pos[2] - foe.z));
+          const foeEye: Vec3 = [foe.x, foe.y - CENTER_TO_FEET + EYE_HEIGHT, foe.z];
+          const dir: Vec3 = [foeEye[0] - eye[0], foeEye[1] - eye[1], foeEye[2] - eye[2]];
+          const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+          const wall = this.physics.raycast(eye, [dir[0] / len, dir[1] / len, dir[2] / len], len);
+          if (!(wall !== null && wall.dist < len - 0.5)) seen++;
+        }
+        // Hors de vue de tous d'abord, puis le plus loin de l'adversaire le plus proche.
+        const score = near - seen * 100;
         if (score > bestScore) {
           bestScore = score;
           best = { pos: sp.pos, yaw: sp.yaw };
@@ -573,7 +655,7 @@ export class Arena {
 
   /** Course aux armes : impose une nouvelle arme (chargée) au joueur. */
   setLockedWeapon(slot: PlayerSlot, weapon: number): void {
-    const s = this.players[slot].sim;
+    const s = this.players[slot]!.sim;
     if (s.lockedWeapon === weapon) return;
     s.lockedWeapon = weapon;
     if (weapon < 0) return;
@@ -589,15 +671,15 @@ export class Arena {
     }
   }
 
-  /** Occupation de la zone : -1 libre, 0/1 tenue par ce joueur, 2 contestée. */
-  zoneHolder(): -1 | 0 | 1 | 2 {
+  /** Occupation de la zone : -1 libre, -2 contestée (plusieurs joueurs), sinon le joueur seul dedans. */
+  zoneHolder(): number {
     if (!this.zone) return -1;
-    const inside = this.players.filter((p) => {
+    const inside = this.inGame.filter((p) => {
       if (!p.sim.alive) return false;
       const feet = p.sim.y - CENTER_TO_FEET - this.zone!.pos[1];
       return Math.hypot(p.sim.x - this.zone!.pos[0], p.sim.z - this.zone!.pos[2]) <= ZONE.radius && feet > -0.6 && feet < ZONE.height;
     });
-    if (inside.length === 2) return 2;
+    if (inside.length >= 2) return -2;
     return inside.length === 1 ? inside[0]!.slot : -1;
   }
 
@@ -625,22 +707,26 @@ export class Arena {
   }
 
   queueInputs(slot: PlayerSlot, cmds: InputCmd[]): void {
-    this.players[slot].enqueue(cmds);
+    const p = this.players[slot];
+    if (p?.active) p.enqueue(cmds);
   }
 
   /** Avance la simulation d'un tick serveur. Renvoie les joueurs morts pendant ce tick. */
   tick(nowMs: number, elapsedMs: number): PlayerSlot[] {
     this.now = nowMs;
-    const [a, b] = this.players;
-    a.refill(elapsedMs);
-    b.refill(elapsedMs);
-    // Traitement alterné des entrées pour l'équité.
+    const live = this.inGame;
+    for (const p of live) p.refill(elapsedMs);
+    // Traitement alterné des entrées (une par joueur à tour de rôle) pour l'équité.
     for (let guard = 0; guard < 200; guard++) {
-      const ia = a.next();
-      if (ia) this.processInput(a, ia, nowMs);
-      const ib = b.next();
-      if (ib) this.processInput(b, ib, nowMs);
-      if (!ia && !ib) break;
+      let any = false;
+      for (const p of live) {
+        const cmd = p.next();
+        if (cmd) {
+          any = true;
+          this.processInput(p, cmd, nowMs);
+        }
+      }
+      if (!any) break;
     }
     const dt = elapsedMs / 1000;
     if (this.damageEnabled) this.clock += dt;
@@ -650,7 +736,7 @@ export class Arena {
     this.updateMedkits();
 
     const dead: PlayerSlot[] = [];
-    for (const p of this.players) {
+    for (const p of live) {
       if (p.sim.alive && p.hp <= 0) {
         p.sim.alive = false;
         p.sim.aiming = false;
@@ -668,12 +754,16 @@ export class Arena {
       }
       if (!p.sim.alive && p.abilityT > 0) this.endAbility(p);
     }
-    this.history.record(nowMs, this.pos(0), this.pos(1), [a.sim.yaw, b.sim.yaw]);
+    this.history.record(
+      nowMs,
+      this.players.map((p) => this.pos(p.slot)),
+      this.players.map((p) => p.sim.yaw),
+    );
     return dead;
   }
 
   private pos(slot: PlayerSlot): Vec3 {
-    const s = this.players[slot].sim;
+    const s = this.players[slot]!.sim;
     return [s.x, s.y, s.z];
   }
 
@@ -701,13 +791,12 @@ export class Arena {
     if (pressed & KEY.ability) this.tryAbility(p);
     if (pressed & KEY.grenade) this.throwGrenade(p);
 
-    // Radar sonore de l'adversaire : bruits de pas.
-    const watcher = this.players[OTHER[p.slot]];
-    if (watcher.cls === 'support' && watcher.abilityT > 0 && p.sim.alive && p.sim.grounded && moved > 0) {
+    // Radar sonore des adversaires : bruits de pas.
+    if (p.sim.alive && p.sim.grounded && moved > 0 && this.watchers(p).length > 0) {
       p.radarStep += Math.min(moved, 1);
       if (p.radarStep >= RADAR_STEP_DISTANCE) {
         p.radarStep = 0;
-        this.events.ping(watcher.slot, { kind: 'step', pos: [p.sim.x, p.sim.y - CENTER_TO_FEET, p.sim.z] });
+        this.radarPing(p, 'step', [p.sim.x, p.sim.y - CENTER_TO_FEET, p.sim.z]);
       }
     }
   }
@@ -726,7 +815,8 @@ export class Arena {
       const s = p.sim;
       p.ghost = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
     }
-    if (p.cls === 'support') this.players[OTHER[p.slot]].radarStep = RADAR_STEP_DISTANCE; // premier pas signalé tout de suite
+    // Premier pas de chaque adversaire signalé tout de suite.
+    if (p.cls === 'support') for (const o of this.inGame) if (o.slot !== p.slot) o.radarStep = RADAR_STEP_DISTANCE;
     this.events.ability({ slot: p.slot, cls: p.cls, pos: this.pos(p.slot), ended: false });
   }
 
@@ -739,7 +829,7 @@ export class Arena {
 
   /** Les durées sont décomptées par le serveur (pas par les entrées du client). */
   private updateAbilities(dt: number): void {
-    for (const p of this.players) {
+    for (const p of this.inGame) {
       if (p.sim.frozen) continue;
       if (p.abilityT > 0) {
         p.abilityT -= dt;
@@ -750,9 +840,13 @@ export class Arena {
     }
   }
 
+  /** Adversaires dont le radar sonore (Support) est actif. */
+  private watchers(source: ServerPlayer): ServerPlayer[] {
+    return this.inGame.filter((w) => w.slot !== source.slot && w.cls === 'support' && w.abilityT > 0 && w.sim.alive);
+  }
+
   private radarPing(source: ServerPlayer, kind: PingEvent['kind'], pos: Vec3): void {
-    const watcher = this.players[OTHER[source.slot]];
-    if (watcher.cls === 'support' && watcher.abilityT > 0) this.events.ping(watcher.slot, { kind, pos });
+    for (const w of this.watchers(source)) this.events.ping(w.slot, { kind, pos });
   }
 
   // ------------------------------------------------------------------ Tirs
@@ -781,27 +875,28 @@ export class Arena {
       this.events.shot({ shooter: p.slot, weapon: weaponSlot, origin: eye, ends: [], hits: [] });
       return;
     }
-    const targetSlot = OTHER[p.slot];
-    const target = this.players[targetSlot];
-    let targetPos: Vec3 | null = null;
-    if (target.sim.alive && this.damageEnabled) {
+    // Cibles : les autres joueurs vivants, à leur position du moment de l'image vue par le tireur.
+    const targets: HitTarget[] = [];
+    if (this.damageEnabled) {
       const latest = this.history.latestTime;
       const rt =
         renderTime !== undefined && Number.isFinite(renderTime)
           ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime))
           : nowMs;
-      targetPos = rt < latest ? this.history.sample(targetSlot, rt) : this.pos(targetSlot);
+      for (const t of this.inGame) {
+        if (t.slot === p.slot || !t.sim.alive) continue;
+        const tpos = (rt < latest ? this.history.sample(t.slot, rt) : null) ?? this.pos(t.slot);
+        if (this.hideSeek) {
+          // Le joueur caché n'a pas de silhouette : seule la hitbox de son déguisement compte.
+          if (t.sim.stance !== STANCE.prop) continue;
+          const yaw = rt < latest ? (this.history.sampleYaw(t.slot, rt) ?? t.sim.yaw) : t.sim.yaw;
+          targets.push({ slot: t.slot, test: this.disguiseHitTest(t.slot, tpos, yaw) });
+        } else {
+          targets.push(bodyTarget(t.slot, tpos));
+        }
+      }
     }
-    let hitTest: ((o: Vec3, d: Vec3, max: number) => { dist: number; head: boolean } | null) | undefined;
-    if (this.hideSeek && targetPos) {
-      // Le joueur caché n'a pas de silhouette : seule la hitbox de son déguisement compte.
-      const latest = this.history.latestTime;
-      const rt =
-        renderTime !== undefined && Number.isFinite(renderTime) ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime)) : nowMs;
-      const yaw = rt < latest ? (this.history.sampleYaw(targetSlot, rt) ?? target.sim.yaw) : target.sim.yaw;
-      hitTest = target.sim.stance === STANCE.prop ? this.disguiseHitTest(targetPos, yaw) : () => null;
-    }
-    const r = resolveHitscan(this.physics, p.sim, weapon, targetPos, this.rand ?? shotRandom(inputSeq), hitTest);
+    const r = resolveHitscan(this.physics, p.sim, weapon, targets, this.rand ?? shotRandom(inputSeq));
     this.events.shot({
       shooter: p.slot,
       weapon: weaponSlot,
@@ -809,18 +904,19 @@ export class Arena {
       ends: r.pellets.map((x) => x.end),
       hits: r.pellets.map((x) => x.hit),
     });
-    if (r.totalDamage > 0 && r.hitPoint) {
+    for (const v of r.victims) {
+      if (v.damage <= 0) continue;
       this.applyDamage({
         attacker: p.slot,
-        victim: targetSlot,
-        damage: r.totalDamage,
-        headshot: r.headshot,
+        victim: v.slot as PlayerSlot,
+        damage: v.damage,
+        headshot: v.headshot,
         weapon: weaponSlot,
         from: r.origin,
-        at: r.hitPoint,
+        at: v.hitPoint,
       });
     }
-    // Cache-cache : un tir qui ne touche pas le joueur caché coûte de la vie au chercheur.
+    // Cache-cache : un tir qui ne touche aucun joueur caché coûte de la vie au chercheur.
     if (this.hideSeek && this.damageEnabled && p.slot === this.hideSeek.seeker && r.totalDamage === 0) {
       this.applyDamage({
         attacker: null,
@@ -835,7 +931,7 @@ export class Arena {
   }
 
   private applyDamage(info: DamageInfo): void {
-    const victim = this.players[info.victim];
+    const victim = this.players[info.victim]!;
     if (!this.damageEnabled || !victim.sim.alive || victim.hp <= 0) return;
     const armored = victim.cls === 'action' && victim.abilityT > 0;
     let dmg: number;
@@ -871,7 +967,7 @@ export class Arena {
         const wall = this.physics.raycast(pr.pos, dir, len + cfg.radius);
         let hitDist = wall ? Math.max(0, wall.dist - cfg.radius) : Infinity;
         let direct: PlayerSlot | null = null;
-        for (const pl of this.players) {
+        for (const pl of this.inGame) {
           if (!pl.sim.alive) continue;
           if (pl.slot === pr.owner && pr.age < 0.25) continue;
           const ph = rayPlayer(pr.pos, dir, len, this.pos(pl.slot), cfg.radius);
@@ -986,7 +1082,7 @@ export class Arena {
         g.age += h;
       }
       if (g.flash && (g.age >= HIDESEEK.flashFuse || g.pos[1] < this.map.killY)) {
-        this.flashBang([g.pos[0], g.pos[1] + 0.1, g.pos[2]]);
+        this.flashBang([g.pos[0], g.pos[1] + 0.1, g.pos[2]], g.owner);
       } else if (g.age >= GRENADE.fuse || g.pos[1] < this.map.killY) {
         this.blast(g.owner, g.id, GRENADE.weaponId, [g.pos[0], g.pos[1] + 0.1, g.pos[2]], { ...GRENADE, directDamage: 0 }, null);
       } else {
@@ -999,8 +1095,8 @@ export class Arena {
   // ------------------------------------------------------------------ Explosions
   private blast(owner: PlayerSlot, id: number, weapon: number, center: Vec3, cfg: BlastConfig, direct: PlayerSlot | null): void {
     this.events.explosion({ owner, projectileId: id, pos: center, radius: cfg.splashRadius });
-    const shooterEye = eyePosition(this.players[owner].sim);
-    for (const pl of this.players) {
+    const shooterEye = eyePosition(this.players[owner]!.sim);
+    for (const pl of this.inGame) {
       if (!pl.sim.alive) continue;
       const ppos = this.pos(pl.slot);
       const e = explosionDamage(this.physics, center, ppos, cfg.splashRadius, cfg.splashDamage);
@@ -1037,7 +1133,7 @@ export class Arena {
   private updateMedkits(): void {
     if (this.medkits.length === 0) return;
     for (const m of this.medkits) if (m.respawnAt > 0 && this.clock >= m.respawnAt) m.respawnAt = 0;
-    for (const p of this.players) {
+    for (const p of this.inGame) {
       if (!this.canAct(p) || p.hp >= MAX_HEALTH) continue;
       const feetY = p.sim.y - CENTER_TO_FEET;
       const idx = this.medkits.findIndex(
@@ -1056,7 +1152,7 @@ export class Arena {
 
   // ------------------------------------------------------------------ Instantanés
   snapshot(forSlot: PlayerSlot | null, nowMs: number): Snapshot {
-    const players: PlayerSnap[] = this.players.map((p) => {
+    const players: PlayerSnap[] = this.inGame.map((p) => {
       const s = p.sim;
       let f = 0;
       if (s.alive) f |= SNAP_FLAG.alive;
@@ -1072,12 +1168,12 @@ export class Arena {
       // Cache-cache : pendant que le chercheur a les yeux bandés, la cachette ne lui est pas transmise.
       const hs = this.hideSeek;
       if (hs && s.stance === STANCE.prop) {
-        if (forSlot !== null && forSlot !== p.slot && hs.step === 'hide') {
+        if (forSlot === hs.seeker && hs.step === 'hide') {
           return { i: p.slot, x: 0, y: s.y, z: 0, yaw: 0, pitch: 0, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
         }
-        // Chercheur aveuglé par la flashbang : il ne reçoit pas où va le joueur caché.
+        // Chercheur aveuglé par la flashbang : il ne reçoit pas où vont les joueurs cachés.
         if (forSlot === hs.seeker && this.seekerBlind(nowMs)) {
-          const g = hs.blindSeen ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
+          const g = hs.blindSeen[p.slot] ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
           return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
         }
       }
@@ -1107,7 +1203,7 @@ export class Arena {
         f,
         v: Math.hypot(s.vx, s.vz),
         // Le déguisement est nécessaire pour dessiner le joueur caché.
-        ...(this.hideSeek && s.stance === STANCE.prop ? { d: this.hideSeek.disguise } : {}),
+        ...(this.hideSeek && s.stance === STANCE.prop ? { d: this.hideSeek.disguise[p.slot]! } : {}),
       };
     });
     const pr: ProjectileSnap[] = this.projectiles.map((p) => ({
@@ -1123,7 +1219,7 @@ export class Arena {
     for (const g of this.grenades) {
       pr.push({ id: g.id, o: g.owner, x: g.pos[0], y: g.pos[1], z: g.pos[2], vx: g.vel[0], vy: g.vel[1], vz: g.vel[2], g: 1, ...(g.flash ? { fl: 1 as const } : {}) });
     }
-    const me = forSlot === null ? null : this.players[forSlot];
+    const me = forSlot === null ? null : (this.players[forSlot] ?? null);
     return {
       t: nowMs,
       players,

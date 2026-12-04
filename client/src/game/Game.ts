@@ -22,6 +22,7 @@ import { shotRandom, spreadDirection } from '@shared/sim/spread';
 import { aimDirection } from '@shared/sim/step';
 import {
   KEY,
+  SLOTS,
   SNAP_FLAG,
   type AbilityEvent,
   type ExplosionEvent,
@@ -38,6 +39,7 @@ import {
   type InputCmd,
   type KillFeedEvent,
   type PlayerSlot,
+  type PlayerSnap,
   type RoomStateDTO,
   type ShotEvent,
   type Snapshot,
@@ -69,7 +71,6 @@ interface LocalRocket {
   age: number;
 }
 
-const OTHER: Record<PlayerSlot, PlayerSlot> = { 0: 1, 1: 0 };
 const CLASS_COLOR: Record<ClassId, number> = { stealth: 0x8e5cf7, support: 0x22c7b8, action: 0xff6b35 };
 /** Durée pendant laquelle le lancer de grenade local est affiché avant confirmation. */
 const GRENADE_OPTIMISTIC_MS = 800;
@@ -96,7 +97,7 @@ export class Game {
   private mapVisual: MapVisual | null = null;
   private effects: Effects;
   private viewModel: WeaponViewModel;
-  private readonly players: [RemotePlayer, RemotePlayer];
+  private readonly players: RemotePlayer[];
   private local: LocalPlayer;
   private mode: Mode = 'menu';
   private mySlot: PlayerSlot = 0;
@@ -158,7 +159,8 @@ export class Game {
   /** Caméra à la troisième personne (joueur déguisé). */
   private thirdPerson = false;
   /** Cache-cache : direction du dernier indice reçu (chercheur), et fin d'affichage de la flèche. */
-  private lastHintDir: number | null = null;
+  /** Cache-cache : directions du dernier indice (une par joueur caché restant). */
+  private lastHintDirs: number[] | null = null;
   private hintUntil = 0;
   private readonly hintCenter = new THREE.Vector3();
   /** Cache-cache : fin de l'aveuglement (horloge locale, ms) et durée totale (ms). */
@@ -212,7 +214,7 @@ export class Game {
     this.scene.add(this.effects.group);
     this.viewModel = new WeaponViewModel(PLAYER_COLORS[0]);
     const outline = this.quality !== 'low';
-    this.players = [new RemotePlayer(0, outline), new RemotePlayer(1, outline)];
+    this.players = SLOTS.map((i) => new RemotePlayer(i, outline));
     for (const p of this.players) this.scene.add(p.avatar.root);
     this.scene.add(this.gear.group);
     this.scene.add(this.hideSeekVis.group);
@@ -377,9 +379,27 @@ export class Game {
     return { cx: s.pos[0], cz: s.pos[1], dx, dz, px: dz, pz: -dx, angle: s.angle };
   }
 
+  /** Les deux personnages de la scène du menu (orange et bleu). */
+  private get menuPair(): [RemotePlayer, RemotePlayer] {
+    return [this.players[0]!, this.players[1]!];
+  }
+
+  /** Participants du match (salle courante), le joueur local compris. */
+  private get matchSlots(): number[] {
+    const r = this.room;
+    if (!r) return [];
+    return r.participants.length > 0 ? r.participants : SLOTS.filter((i) => r.players[i]);
+  }
+
+  /** Affiche les adversaires engagés dans le match et cache les autres (et soi-même). */
+  private showFoes(): void {
+    const slots = this.matchSlots;
+    this.players.forEach((p, i) => (p.avatar.root.visible = i !== this.mySlot && slots.includes(i)));
+  }
+
   private placeMenuAvatars(): void {
     const sc = this.showcase();
-    const [a, b] = this.players;
+    const [a, b] = this.menuPair;
     const bx = sc.cx - sc.dx * 4;
     const bz = sc.cz - sc.dz * 4;
     a.avatar.root.position.set(bx - sc.px * 1.3, 0, bz - sc.pz * 1.3);
@@ -398,8 +418,8 @@ export class Game {
     this.effects.clear();
     this.gear.clear();
     this.myGear = null;
-    const [a, b] = this.players;
-    a.avatar.root.visible = b.avatar.root.visible = true;
+    const [a, b] = this.menuPair;
+    for (const p of this.players) p.avatar.root.visible = p === a || p === b;
     a.avatar.revive();
     b.avatar.revive();
     a.avatar.setMode('idle');
@@ -424,8 +444,6 @@ export class Game {
       p.avatar.setMode('play');
       p.avatar.revive();
     }
-    this.players[this.mySlot].avatar.root.visible = false;
-    this.players[OTHER[this.mySlot]].avatar.root.visible = true;
     this.effects.clear();
     this.gear.clear();
     this.myGear = null;
@@ -435,6 +453,7 @@ export class Game {
     this.audio.stopMusic();
     this.desiredWeapon = 1;
     this.onRoomState(state);
+    this.showFoes();
   }
 
   get inMatch(): boolean {
@@ -446,6 +465,55 @@ export class Game {
   }
 
   // ------------------------------------------------------------ Événements réseau
+  /**
+   * Fin de match : le vainqueur au centre en pose de victoire, les autres
+   * rangés de part et d'autre (déçus), tous face à la caméra.
+   */
+  private placeVictoryScene(s: RoomStateDTO): void {
+    const sc = this.showcase();
+    const draw = s.matchWinner === -1 || s.matchWinner === null;
+    const slots = this.matchSlots.slice().sort((a, b) => (s.scores[b] ?? 0) - (s.scores[a] ?? 0));
+    for (const p of this.players) p.avatar.root.visible = false;
+    if (slots.length <= 2) {
+      // Face-à-face historique : vainqueur à droite, perdant à gauche.
+      const winner = draw ? (slots[0] ?? 0) : (s.matchWinner as number);
+      const loser = slots.find((i) => i !== winner) ?? (winner === 0 ? 1 : 0);
+      const w = this.players[winner]!;
+      const l = this.players[loser]!;
+      for (const p of [w, l]) {
+        p.avatar.revive();
+        p.avatar.root.visible = true;
+      }
+      w.avatar.setMode(draw ? 'idle' : 'victory');
+      l.avatar.setMode(draw ? 'idle' : 'defeat');
+      w.avatar.root.position.set(sc.cx + sc.px * 1.4, 0, sc.cz + sc.pz * 1.4);
+      l.avatar.root.position.set(sc.cx - sc.px * 1.4, 0, sc.cz - sc.pz * 1.4);
+      w.avatar.root.rotation.y = Math.PI - 0.3 + sc.angle;
+      l.avatar.root.rotation.y = Math.PI + 0.3 + sc.angle;
+      return;
+    }
+    // Plus de deux joueurs : le vainqueur au centre, un peu en avant ; les autres alternent à gauche et à droite.
+    const order = draw ? slots : [s.matchWinner as number, ...slots.filter((i) => i !== s.matchWinner)];
+    order.forEach((slot, k) => {
+      const p = this.players[slot]!;
+      p.avatar.revive();
+      p.avatar.root.visible = true;
+      const first = k === 0;
+      p.avatar.setMode(draw ? 'idle' : first ? 'victory' : 'defeat');
+      const side = k === 0 ? 0 : k % 2 === 1 ? -1 : 1;
+      const lane = Math.ceil(k / 2);
+      const off = side * lane * 1.5;
+      const back = first ? 0 : 0.8 + lane * 0.3;
+      p.avatar.root.position.set(sc.cx + sc.px * off - sc.dx * back, 0, sc.cz + sc.pz * off - sc.dz * back);
+      p.avatar.root.rotation.y = Math.PI + sc.angle - side * 0.25;
+    });
+  }
+
+  /** Nom de chaque emplacement (« Joueur N » si la place est vide). */
+  private get names(): string[] {
+    return SLOTS.map((i) => this.room?.players[i]?.name ?? `Joueur ${i + 1}`);
+  }
+
   onRoomState(s: RoomStateDTO): void {
     const prev = this.room;
     this.room = s;
@@ -459,7 +527,7 @@ export class Game {
         this.effects.clear();
         this.gear.clear();
         this.hideSeekVis.clear();
-        this.lastHintDir = null;
+        this.lastHintDirs = null;
         this.flashEnd = 0;
         this.hs = null;
         this.grenadeOptimistic = null;
@@ -471,7 +539,7 @@ export class Game {
           p.avatar.revive();
           p.avatar.setMode('play');
         }
-        this.players[this.mySlot].avatar.root.visible = false;
+        this.showFoes();
         if (s.round === 1 && prev?.phase !== 'countdown') this.stats = emptyStats();
         this.faceFoe = getMode(s.mode).hunt;
       }
@@ -490,8 +558,9 @@ export class Game {
         this.hud.showNotice(msg, true, 5000);
       }
       if (s.phase === 'roundEnd') {
-        const won = s.lastRoundWinner === s.you;
-        if (s.lastRoundWinner === -1) this.audio.roundLose();
+        // Cache-cache : plusieurs joueurs peuvent marquer dans la même manche.
+        const won = getMode(s.mode).hideSeek ? (s.roundPoints[s.you] ?? 0) > 0 : s.lastRoundWinner === s.you;
+        if (!won && s.lastRoundWinner === -1) this.audio.roundLose();
         else if (won) this.audio.roundWin();
         else this.audio.roundLose();
       }
@@ -499,29 +568,20 @@ export class Game {
         if (s.matchWinner === s.you) this.audio.victory();
         else this.audio.defeat();
         this.input.exitLock();
-        const draw = s.matchWinner === -1;
-        const winner: PlayerSlot = s.matchWinner === 1 ? 1 : 0;
-        this.players[winner].avatar.setMode(draw ? 'idle' : 'victory');
-        this.players[OTHER[winner]].avatar.setMode(draw ? 'idle' : 'defeat');
-        for (const p of this.players) {
-          p.avatar.revive();
-          p.avatar.root.visible = true;
-        }
-        const sc = this.showcase();
-        this.players[winner].avatar.root.position.set(sc.cx + sc.px * 1.4, 0, sc.cz + sc.pz * 1.4);
-        this.players[OTHER[winner]].avatar.root.position.set(sc.cx - sc.px * 1.4, 0, sc.cz - sc.pz * 1.4);
-        this.players[winner].avatar.root.rotation.y = Math.PI - 0.3 + sc.angle;
-        this.players[OTHER[winner]].avatar.root.rotation.y = Math.PI + 0.3 + sc.angle;
+        this.placeVictoryScene(s);
         this.hud.setCenter('', '', false);
         this.gear.clear();
       }
     }
     if (s.pausedUntil > 0) {
-      const other = s.players[OTHER[s.you]];
-      this.hud.showNotice(`${other?.name ?? 'Adversaire'} est déconnecté… partie en pause (reconnexion possible 30 s)`, true, 0);
+      const gone = this.matchSlots.filter((i) => i !== s.you && s.players[i] && !s.players[i]!.connected).map((i) => s.players[i]!.name);
+      const who = gone.length === 0 ? 'Un joueur' : gone.join(', ');
+      this.hud.showNotice(`${who} ${gone.length > 1 ? 'sont déconnectés' : 'est déconnecté'}… partie en pause (reconnexion possible 30 s)`, true, 0);
     } else if (prev && prev.pausedUntil > 0) {
-      this.hud.showNotice('Adversaire reconnecté : reprise !', false, 2500);
+      this.hud.showNotice('Tout le monde est reconnecté : reprise !', false, 2500);
     }
+    // Un joueur a quitté le match : son personnage disparaît.
+    if (prev && prev.participants.length !== s.participants.length && s.phase !== 'matchEnd') this.showFoes();
   }
 
   onSnapshot(s: Snapshot): void {
@@ -574,6 +634,7 @@ export class Game {
   onShot(ev: ShotEvent): void {
     if (this.mode !== 'match' || ev.shooter === this.mySlot) return;
     const remote = this.players[ev.shooter];
+    if (!remote) return;
     const w = WEAPONS[ev.weapon]!;
     remote.avatar.fire();
     const muzzle = remote.muzzle(this.tmpV);
@@ -671,10 +732,11 @@ export class Game {
       if (!ev.ended) this.hud.showNotice(`${cfg.ability.toUpperCase()} ACTIVÉ (${cfg.duration} s)`, false, 1600);
       else this.hud.showNotice(`${cfg.ability} terminé — recharge ${cfg.cooldown} s`, false, 1800);
     } else if (!ev.ended) {
+      const who = this.names[ev.slot] ?? 'Un adversaire';
       const msg: Record<ClassId, string> = {
-        stealth: 'L’adversaire est devenu invisible !',
-        support: 'L’adversaire écoute tes pas et tes tirs (radar) !',
-        action: 'L’adversaire active son Blindage !',
+        stealth: `${who} est devenu invisible !`,
+        support: `${who} écoute tes pas et tes tirs (radar) !`,
+        action: `${who} active son Blindage !`,
       };
       this.hud.showNotice(msg[ev.cls], true, 2200);
     }
@@ -707,7 +769,7 @@ export class Game {
     if (this.mode !== 'match') return;
     this.huntResult = { ev, t: performance.now() };
     const mine = ev.shooter === this.mySlot;
-    const names: [string, string] = [this.room?.players[0]?.name ?? 'Joueur 1', this.room?.players[1]?.name ?? 'Joueur 2'];
+    const names = this.names;
     if (mine) {
       if (ev.part) {
         this.stats.hits++;
@@ -740,13 +802,16 @@ export class Game {
   onHint(ev: HintEvent): void {
     if (this.mode !== 'match') return;
     const st = this.local.state;
-    if (ev.dir !== null) {
-      this.lastHintDir = ev.dir;
+    if (ev.dirs !== null) {
+      this.lastHintDirs = ev.dirs.slice();
       this.hintUntil = performance.now() + HINT_ARROW_MS;
-      this.hideSeekVis.hintDirection(ev.dir);
-      // Son stéréo venant de cette direction (à distance fixe : il ne dit rien de la distance).
-      this.audio.hintWave({ x: st.x - Math.sin(ev.dir) * 10, y: st.y, z: st.z - Math.cos(ev.dir) * 10 });
-      this.hud.showNotice('📡 Indice : l’onde arrive de cette direction !', false, 2600);
+      for (const dir of ev.dirs) {
+        this.hideSeekVis.hintDirection(dir);
+        // Son stéréo venant de cette direction (à distance fixe : il ne dit rien de la distance).
+        this.audio.hintWave({ x: st.x - Math.sin(dir) * 10, y: st.y, z: st.z - Math.cos(dir) * 10 });
+      }
+      const n = ev.dirs.length;
+      this.hud.showNotice(n > 1 ? `📡 Indice : ${n} ondes arrivent de ces directions !` : '📡 Indice : l’onde arrive de cette direction !', false, 2600);
     } else {
       this.hideSeekVis.pulse([st.x, st.y - CENTER_TO_FEET, st.z]);
       this.audio.hintWave(null);
@@ -790,12 +855,16 @@ export class Game {
 
   /** Flèche de l'indice : suit la caméra tant qu'elle est affichée. */
   private updateHintArrow(): void {
-    if (this.mode !== 'match' || this.lastHintDir === null || performance.now() > this.hintUntil) {
+    if (this.mode !== 'match' || this.lastHintDirs === null || performance.now() > this.hintUntil) {
       if (this.hud.hintArrowShown) this.hud.setHintArrow(null);
       return;
     }
-    const rel = this.cam.yaw - this.lastHintDir;
-    this.hud.setHintArrow(Math.atan2(Math.sin(rel), Math.cos(rel)));
+    this.hud.setHintArrow(
+      this.lastHintDirs.map((d) => {
+        const rel = this.cam.yaw - d;
+        return Math.atan2(Math.sin(rel), Math.cos(rel));
+      }),
+    );
   }
 
   /** Cache-cache : nuage de fumée quand un déguisement change. */
@@ -839,8 +908,7 @@ export class Game {
 
   onFeed(ev: KillFeedEvent): void {
     if (this.mode !== 'match' || !this.room) return;
-    const names: [string, string] = [this.room.players[0]?.name ?? 'Joueur 1', this.room.players[1]?.name ?? 'Joueur 2'];
-    this.hud.feed(ev, names);
+    this.hud.feed(ev, this.names);
   }
 
   // ------------------------------------------------------------ Tir local (prédiction visuelle)
@@ -873,10 +941,10 @@ export class Game {
     // ceux utilisés par le serveur : la prédiction correspond à son verdict.
     const spread = effectiveSpread(w, s.aiming, Math.hypot(s.vx, s.vz), s.grounded);
     const rand = shotRandom(inputSeq);
-    const other = this.net.interpolatePlayer(OTHER[this.mySlot], renderTime);
-    // Adversaire invisible : sa position affichée est un leurre, pas de prédiction de touche.
-    const otherPos: Vec3 | null =
-      other && (other.f & SNAP_FLAG.alive) !== 0 && (other.f & SNAP_FLAG.invisible) === 0 && this.room?.phase !== 'roundEnd' ? [other.x, other.y, other.z] : null;
+    // Adversaires touchables : un adversaire invisible est un leurre, pas de prédiction de touche.
+    const foes = this.foeSlots
+      .map((i) => this.net.interpolatePlayer(i, renderTime))
+      .filter((o): o is PlayerSnap => !!o && (o.f & SNAP_FLAG.alive) !== 0 && (o.f & SNAP_FLAG.invisible) === 0 && this.room?.phase !== 'roundEnd');
     let hitPoint: THREE.Vector3 | null = null;
     let head = false;
     if (this.huntVisual && this.hunt) {
@@ -884,6 +952,7 @@ export class Game {
       const dir = spreadDirection(aim as Vec3, spread, rand);
       const hit = this.physics.raycast(eye, dir, w.rangeMax);
       let dist = hit ? hit.dist : w.rangeMax;
+      const other = this.net.interpolatePlayer(this.foeSlots[0] ?? -1, renderTime);
       const visible = other && (other.f & SNAP_FLAG.hidden) === 0 && (other.f & SNAP_FLAG.prone) !== 0;
       const ph = visible ? rayProne(eye, dir, dist, [other.x, other.y, other.z], other.yaw) : null;
       if (ph) dist = ph.dist;
@@ -911,12 +980,18 @@ export class Game {
       const dir = spreadDirection(aim as Vec3, spread, rand);
       const hit = this.physics.raycast(eye, dir, w.rangeMax);
       const maxD = hit ? hit.dist : w.rangeMax;
-      let ph = otherPos && other?.d === undefined ? rayPlayer(eye, dir, maxD, otherPos) : null;
-      if (otherPos && other?.d !== undefined) {
-        // Cache-cache : hitbox de l'objet du déguisement.
-        const def = disguisesFor(this.map)[other.d];
-        const t = def ? rayDisguise(eye, dir, maxD, [otherPos[0], otherPos[1] - CENTER_TO_FEET, otherPos[2]], other.yaw, def) : -1;
-        ph = t >= 0 ? { dist: t, head: false } : null;
+      // Chaque plomb s'arrête sur le premier adversaire rencontré (comme sur le serveur).
+      let ph: { dist: number; head: boolean } | null = null;
+      for (const o of foes) {
+        let r: { dist: number; head: boolean } | null;
+        if (o.d === undefined) r = rayPlayer(eye, dir, ph ? ph.dist : maxD, [o.x, o.y, o.z]);
+        else {
+          // Cache-cache : hitbox de l'objet du déguisement.
+          const def = disguisesFor(this.map)[o.d];
+          const t: number = def ? rayDisguise(eye, dir, ph ? ph.dist : maxD, [o.x, o.y - CENTER_TO_FEET, o.z], o.yaw, def) : -1;
+          r = t >= 0 ? { dist: t, head: false } : null;
+        }
+        if (r && (!ph || r.dist < ph.dist)) ph = r;
       }
       const dist = ph ? ph.dist : maxD;
       const end = new THREE.Vector3(eye[0] + dir[0] * dist, eye[1] + dir[1] * dist, eye[2] + dir[2] * dist);
@@ -934,6 +1009,33 @@ export class Game {
       this.audio.hitmarker(head, false);
       this.effects.playerHit(hitPoint, head);
     }
+  }
+
+  /** Adversaires du match (emplacements). */
+  private get foeSlots(): number[] {
+    return this.matchSlots.filter((i) => i !== this.mySlot);
+  }
+
+  /** Interpolation et rendu d'un adversaire (personnage, déguisement, bouclier, pas). */
+  private updateFoe(otherSlot: number, renderT: number, dt: number): void {
+    const remote = this.players[otherSlot];
+    if (!remote) return;
+    const os = this.net.interpolatePlayer(otherSlot, renderT);
+    const res = remote.apply(os, dt, this.time);
+    const invisible = os !== null && (os.f & (SNAP_FLAG.invisible | SNAP_FLAG.hidden)) !== 0;
+    // Cache-cache : un joueur caché vivant est dessiné sous la forme de son objet.
+    const disguised = os !== null && os.d !== undefined && (os.f & SNAP_FLAG.alive) !== 0;
+    // Pas d'instantané (seuls les participants sont transmis, ou position tenue secrète) : rien à dessiner.
+    remote.avatar.root.visible = os !== null && !invisible && !disguised;
+    if (os && os.d !== undefined) {
+      // Pas de « pouf » si l'objet n'était pas affiché (yeux bandés, aveuglé) : il trahirait la cachette.
+      const wasShown = this.hideSeekVis.isVisible(otherSlot);
+      const changed = this.hideSeekVis.place(otherSlot, os.d, os.x, os.y - CENTER_TO_FEET, os.z, os.yaw, disguised && !invisible);
+      if (changed && wasShown && disguised && !invisible) this.disguisePuff(os.x, os.y - CENTER_TO_FEET, os.z, false);
+    } else this.hideSeekVis.hide(otherSlot);
+    if (res.footstep && os && !invisible) this.audio.footstep({ x: os.x, y: os.y, z: os.z }, (os.f & SNAP_FLAG.sprinting) !== 0);
+    const armored = os !== null && (os.f & SNAP_FLAG.armored) !== 0 && (os.f & SNAP_FLAG.alive) !== 0;
+    this.gear.setShield(otherSlot, armored, os?.x, os?.y, os?.z);
   }
 
   // ------------------------------------------------------------ Boucle
@@ -1062,25 +1164,10 @@ export class Game {
 
     // Joueurs (interpolation)
     const renderT = this.net.renderTime();
-    const otherSlot = OTHER[this.mySlot];
     if (!matchEnded) {
-      const os = this.net.interpolatePlayer(otherSlot, renderT);
-      const res = this.players[otherSlot].apply(os, dt, this.time);
-      const invisible = os !== null && (os.f & (SNAP_FLAG.invisible | SNAP_FLAG.hidden)) !== 0;
-      // Cache-cache : le joueur caché vivant est dessiné sous la forme de son objet.
-      const disguised = os !== null && os.d !== undefined && (os.f & SNAP_FLAG.alive) !== 0;
-      this.players[otherSlot].avatar.root.visible = !invisible && !disguised;
-      if (os && os.d !== undefined) {
-        // Pas de « pouf » si l'objet n'était pas affiché (yeux bandés, aveuglé) : il trahirait la cachette.
-        const wasShown = this.hideSeekVis.isVisible(otherSlot);
-        const changed = this.hideSeekVis.place(otherSlot, os.d, os.x, os.y - CENTER_TO_FEET, os.z, os.yaw, disguised && !invisible);
-        if (changed && wasShown && disguised && !invisible) this.disguisePuff(os.x, os.y - CENTER_TO_FEET, os.z, false);
-      } else this.hideSeekVis.hide(otherSlot);
-      if (res.footstep && os && !invisible) this.audio.footstep({ x: os.x, y: os.y, z: os.z }, (os.f & SNAP_FLAG.sprinting) !== 0);
-      const armored = os !== null && (os.f & SNAP_FLAG.armored) !== 0 && (os.f & SNAP_FLAG.alive) !== 0;
-      this.gear.setShield(otherSlot, armored, os?.x, os?.y, os?.z);
+      for (const otherSlot of this.foeSlots) this.updateFoe(otherSlot, renderT, dt);
       const me = this.net.interpolatePlayer(this.mySlot, renderT);
-      const meAvatar = this.players[this.mySlot];
+      const meAvatar = this.players[this.mySlot]!;
       meAvatar.apply(me, dt, this.time);
       meAvatar.avatar.root.visible = !alive;
       // Mon déguisement, à ma position prédite (vue à la troisième personne).
@@ -1106,9 +1193,10 @@ export class Game {
       const sc = this.showcase();
       this.cam.updateShowcase(dt, new THREE.Vector3(sc.cx + sc.dx * 4.8, 2.1, sc.cz + sc.dz * 4.8), new THREE.Vector3(sc.cx, 1.3, sc.cz), 42);
       this.confettiT -= dt;
-      if (this.confettiT <= 0 && room && (room.matchWinner === 0 || room.matchWinner === 1)) {
+      const winner = room && room.matchWinner !== null && room.matchWinner >= 0 ? this.players[room.matchWinner] : undefined;
+      if (this.confettiT <= 0 && winner) {
         this.confettiT = 0.35;
-        const wpos = this.players[room.matchWinner].avatar.root.position;
+        const wpos = winner.avatar.root.position;
         this.effects.playerHit(new THREE.Vector3(wpos.x + (Math.random() - 0.5) * 2, 3.2, wpos.z + (Math.random() - 0.5)), false);
       }
     } else if (alive && st.stance === STANCE.prop && !matchEnded) {
@@ -1232,8 +1320,11 @@ export class Game {
       const left = Math.max(0, Math.ceil((room.phaseEndsAt - now) / 1000));
       const hint = hs.nh > 0 ? Math.max(0, Math.ceil((hs.nh - now) / 1000)) : 0;
       if (hs.sk === this.mySlot) {
-        if (hs.st === 'hide') this.hud.setModeInfo(`🙈 Yeux bandés… l’adversaire se cache • ${left} s`, 'neutral');
-        else this.hud.setModeInfo(`🔎 TROUVE L’OBJET SUSPECT ET TIRE • indice dans ${hint} s • tir raté : −${HIDESEEK.missPenalty} PV`, 'mine');
+        const many = hs.hl > 1;
+        if (hs.st === 'hide') this.hud.setModeInfo(`🙈 Yeux bandés… ${many ? `${hs.hl} joueurs se cachent` : 'l’adversaire se cache'} • ${left} s`, 'neutral');
+        else this.hud.setModeInfo(`🔎 ${many ? `${hs.hl} OBJETS SUSPECTS À TROUVER` : 'TROUVE L’OBJET SUSPECT ET TIRE'} • indice dans ${hint} s • tir raté : −${HIDESEEK.missPenalty} PV`, 'mine');
+      } else if (!this.local.state.alive) {
+        this.hud.setModeInfo(`👀 Trouvé ! • encore ${hs.hl} caché${hs.hl > 1 ? 's' : ''} • ${left} s`, 'neutral');
       } else {
         const def = hs.d >= 0 ? disguisesFor(this.map)[hs.d] : undefined;
         const btn = hs.cd > 0 ? `E dans ${Math.ceil(hs.cd)} s` : 'E : CHANGER D’OBJET';
@@ -1266,8 +1357,9 @@ export class Game {
         this.hud.setZoneMarker(null);
         return;
       }
-      const tone = z.s === 2 ? 'alert' : z.s === -1 ? 'neutral' : z.s === this.mySlot ? 'mine' : 'foe';
-      const label = { neutral: 'ZONE LIBRE', mine: 'TU TIENS LA ZONE : +1 / s', foe: 'L’ADVERSAIRE TIENT LA ZONE', alert: 'ZONE CONTESTÉE' }[tone];
+      const tone = z.s === -2 ? 'alert' : z.s === -1 ? 'neutral' : z.s === this.mySlot ? 'mine' : 'foe';
+      const holder = this.foeSlots.length > 1 ? `${(this.names[z.s] ?? 'UN ADVERSAIRE').toUpperCase()} TIENT LA ZONE` : 'L’ADVERSAIRE TIENT LA ZONE';
+      const label = { neutral: 'ZONE LIBRE', mine: 'TU TIENS LA ZONE : +1 / s', foe: holder, alert: 'ZONE CONTESTÉE' }[tone];
       const move = Math.max(0, Math.ceil((z.n - this.net.serverNow()) / 1000));
       this.hud.setModeInfo(`👑 ${label} • déplacement dans ${move} s`, tone);
       // Repère à l'écran (bord de l'écran si la zone est hors champ).
@@ -1331,7 +1423,8 @@ export class Game {
     const now = this.net.serverNow();
     if (room.pausedUntil > 0) {
       const sec = Math.max(0, Math.ceil((room.pausedUntil - room.serverTime) / 1000));
-      this.hud.setCenter('PAUSE', `Reconnexion de l’adversaire… (${sec} s max)`, false);
+      const gone = this.matchSlots.filter((i) => i !== room.you && room.players[i] && !room.players[i]!.connected).length;
+      this.hud.setCenter('PAUSE', `Reconnexion ${gone > 1 ? 'des joueurs' : 'd’un joueur'}… (${sec} s max)`, false);
       return;
     }
     if (room.frozenUntil > now) {
@@ -1353,7 +1446,8 @@ export class Game {
     const blind = room.phase === 'playing' && this.hs !== null && this.hs.st === 'hide' && this.hs.sk === this.mySlot;
     if (blind) {
       const n = Math.max(1, Math.ceil((room.phaseEndsAt - now) / 1000));
-      this.hud.setBlindfold(`${n}`, 'L’adversaire se déguise en objet de l’arène et se cache… Compte jusqu’à ' + HIDESEEK.hideTime + ' !');
+      const others = this.hs!.hl > 1 ? `Les ${this.hs!.hl} autres joueurs se déguisent en objets` : 'L’adversaire se déguise en objet';
+      this.hud.setBlindfold(`${n}`, `${others} de l’arène et se cache${this.hs!.hl > 1 ? 'nt' : ''}… Compte jusqu’à ${HIDESEEK.hideTime} !`);
     } else this.hud.setBlindfold(null);
     if (room.phase === 'playing' && this.hs && getMode(room.mode).hideSeek) {
       const hs = this.hs;
@@ -1369,6 +1463,11 @@ export class Game {
         this.hud.setCenter('', '', false);
         return;
       }
+      if (!seeker && !alive && hs.st === 'seek') {
+        // Trouvé alors que d'autres restent cachés : on regarde la fin de la manche.
+        this.hud.setCenter('TROUVÉ !', `Encore ${hs.hl} joueur${hs.hl > 1 ? 's' : ''} caché${hs.hl > 1 ? 's' : ''}…`, false);
+        return;
+      }
       if (since < 2200) {
         if (hs.st === 'hide') {
           const def = hs.d >= 0 ? disguisesFor(this.map)[hs.d] : undefined;
@@ -1376,7 +1475,7 @@ export class Game {
         } else if (seeker) {
           this.hud.setCenter('CHERCHE !', `Tire sur l’objet suspect (raté : −${HIDESEEK.missPenalty} PV)`, since < 300);
         } else {
-          this.hud.setCenter('IL TE CHERCHE !', `Une onde part toutes les ${HIDESEEK.hintEvery} s • G : flashbang (aveugle ${HIDESEEK.flashBlind} s)`, since < 300);
+          this.hud.setCenter(hs.hl > 1 ? 'ON VOUS CHERCHE !' : 'IL TE CHERCHE !', `Une onde part toutes les ${HIDESEEK.hintEvery} s • G : flashbang (aveugle ${HIDESEEK.flashBlind} s)`, since < 300);
         }
         return;
       }
@@ -1430,7 +1529,8 @@ export class Game {
     }
     if (!alive && room.phase !== 'roundEnd' && room.phase !== 'matchEnd') {
       const wait = this.respawnAt > 0 ? Math.max(1, Math.ceil((this.respawnAt - now) / 1000)) : 0;
-      this.hud.setCenter('K.O.', wait > 0 ? `Réapparition dans ${wait} s` : '', true);
+      const rounds = getMode(room.mode).kind === 'rounds';
+      this.hud.setCenter('K.O.', wait > 0 ? `Réapparition dans ${wait} s` : rounds && this.foeSlots.length > 1 ? 'Attends la fin de la manche…' : '', true);
       return;
     }
     this.hud.setCenter('', '', false);
@@ -1559,7 +1659,9 @@ export class Game {
 
   debugInfo(): Record<string, unknown> {
     const s = this.local.state;
-    const other = this.net.interpolatePlayer(OTHER[this.mySlot]);
+    // « other » : premier adversaire (tests à deux) ; « foes » : tous les adversaires.
+    const firstFoe = this.foeSlots[0] ?? -1;
+    const other = this.net.interpolatePlayer(firstFoe);
     return {
       mode: this.mode,
       map: this.map.id,
@@ -1578,7 +1680,15 @@ export class Game {
       reloading: s.reload > 0,
       other: other ? [other.x, other.y, other.z] : null,
       otherFlags: other ? other.f : 0,
-      otherVisible: this.players[OTHER[this.mySlot]].avatar.root.visible,
+      otherVisible: this.players[firstFoe]?.avatar.root.visible ?? false,
+      foes: this.foeSlots.map((i) => {
+        const p = this.net.interpolatePlayer(i);
+        return { slot: i, pos: p ? [p.x, p.y, p.z] : null, flags: p ? p.f : 0, alive: p ? (p.f & SNAP_FLAG.alive) !== 0 : null, visible: this.players[i]!.avatar.root.visible };
+      }),
+      participants: this.matchSlots,
+      visibleAvatars: this.players.filter((p) => p.avatar.root.visible).map((p) => p.slot),
+      hidersLeft: this.hs?.hl ?? null,
+      roundPoints: this.room?.roundPoints,
       gear: this.myGear,
       medkits: this.gear.medkitCount,
       grenadesInFlight: this.gear.grenadeCount,
@@ -1596,11 +1706,12 @@ export class Game {
       viewModelVisible: s.alive && s.stance !== STANCE.prone && s.stance !== STANCE.prop,
       eyeY: this.local.eyePosition(new THREE.Vector3()).y,
       hideSeek: this.hs ? { seeker: this.hs.sk, step: this.hs.st, disguise: this.hs.d, cooldown: this.hs.cd, nextHint: this.hs.nh } : null,
-      disguiseShown: [this.hideSeekVis.isVisible(0), this.hideSeekVis.isVisible(1)],
-      disguiseIndex: [this.hideSeekVis.indexOf(0), this.hideSeekVis.indexOf(1)],
+      disguiseShown: SLOTS.map((i) => this.hideSeekVis.isVisible(i)),
+      disguiseIndex: SLOTS.map((i) => this.hideSeekVis.indexOf(i)),
       waves: this.hideSeekVis.waveCount,
       activeWaves: this.hideSeekVis.activeWaves,
-      lastHintDir: this.lastHintDir,
+      lastHintDir: this.lastHintDirs?.[0] ?? null,
+      lastHintDirs: this.lastHintDirs,
       flashed: this.hud.flashedAlpha,
       flashes: this.flashes,
       flashCooldown: this.hs?.fc ?? null,

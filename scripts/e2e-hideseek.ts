@@ -97,17 +97,17 @@ try {
   const ia = await info(A);
   const ib = await info(B);
   check('A cherche : yeux bandés, ne voit ni B ni son objet', ia.blindfold === true && ia.otherVisible === false && ia.disguiseShown[1] === false && (ia.otherFlags & SNAP_FLAG.hidden) !== 0, JSON.stringify({ blind: ia.blindfold, d: ia.disguiseShown }));
-  check('B se cache : déguisé en objet, vue à la 3ᵉ personne, sans arme', ib.thirdPerson === true && ib.disguiseShown[1] === true && ib.disguiseIndex[1] === hs().disguise && ib.viewModelVisible === false && pb.sim.stance === STANCE.prop, JSON.stringify({ tp: ib.thirdPerson, d: ib.disguiseShown, di: ib.disguiseIndex, hd: hs().disguise, vm: ib.viewModelVisible }));
+  check('B se cache : déguisé en objet, vue à la 3ᵉ personne, sans arme', ib.thirdPerson === true && ib.disguiseShown[1] === true && ib.disguiseIndex[1] === hs().disguise[1]! && ib.viewModelVisible === false && pb.sim.stance === STANCE.prop, JSON.stringify({ tp: ib.thirdPerson, d: ib.disguiseShown, di: ib.disguiseIndex, hd: hs().disguise[1]!, vm: ib.viewModelVisible }));
   const modeB = await text(B, '.mode-info');
   check('HUD de B : déguisement et bouton E affichés', modeB.includes('Tu es') && modeB.includes('E'), modeB);
   await A.p.screenshot({ path: `${SHOTS}/23-cache-yeux-bandes.png` });
   await B.p.screenshot({ path: `${SHOTS}/24-cache-deguise-3e-personne.png` });
 
-  const before = hs().disguise;
+  const before = hs().disguise[1]!;
   await B.p.keyboard.press('KeyE');
   const changed = await until(async () => {
     const i = await info(B);
-    return hs().disguise !== before && i.disguiseIndex[1] === hs().disguise ? i : null;
+    return hs().disguise[1]! !== before && i.disguiseIndex[1] === hs().disguise[1]! ? i : null;
   }, 3000);
   const cdOk = await until(async () => {
     const i = await info(B);
@@ -115,10 +115,10 @@ try {
   }, 2000);
   await sleep(400);
   const notice = await text(B, '.notice');
-  check('Touche E : nouvel objet au hasard, recharge de 30 s', !!changed && !!cdOk && notice.includes('Tu es maintenant'), `${before} → ${hs().disguise} • ${notice}`);
+  check('Touche E : nouvel objet au hasard, recharge de 30 s', !!changed && !!cdOk && notice.includes('Tu es maintenant'), `${before} → ${hs().disguise[1]!} • ${notice}`);
   await B.p.keyboard.press('KeyE');
   await sleep(500);
-  check('Touche E pendant la recharge : refusée', hs().disguise === changed?.disguiseIndex[1]);
+  check('Touche E pendant la recharge : refusée', hs().disguise[1]! === changed?.disguiseIndex[1]);
   const z0 = pb.sim.z;
   const x0 = pb.sim.x;
   await B.p.keyboard.down('KeyW');
@@ -141,7 +141,7 @@ try {
     const i = await info(A);
     return i.disguiseShown[1] && !i.blindfold ? i : null;
   }, 3000);
-  check('Recherche : A voit l’objet de B (pas son personnage)', !!ia2 && ia2.otherVisible === false && ia2.disguiseIndex[1] === hs().disguise);
+  check('Recherche : A voit l’objet de B (pas son personnage)', !!ia2 && ia2.otherVisible === false && ia2.disguiseIndex[1] === hs().disguise[1]!);
   await A.p.screenshot({ path: `${SHOTS}/25-cache-chercheur-voit-objet.png` });
 
   // A regarde sur le côté (vers -x) : B est devant lui à l'origine, donc à sa droite.
@@ -228,7 +228,7 @@ try {
 
   await faceOff();
   pb.hp = 1;
-  const def = arena.disguises[hs().disguise]!;
+  const def = arena.disguises[hs().disguise[1]!]!;
   const eye = eyePosition(pa.sim);
   const tgt = disguiseToWorld([pb.sim.x, pb.sim.y - CENTER_TO_FEET, pb.sim.z], pb.sim.yaw, def.parts[0]!.c);
   const d = [tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]];
@@ -255,7 +255,7 @@ try {
   await until(() => hs().step === 'seek', 3000);
   await faceOff();
   pb.hp = 1;
-  const def3 = arena.disguises[hs().disguise]!;
+  const def3 = arena.disguises[hs().disguise[1]!]!;
   const eye3 = eyePosition(pa.sim);
   const t3 = disguiseToWorld([pb.sim.x, pb.sim.y - CENTER_TO_FEET, pb.sim.z], pb.sim.yaw, def3.parts[0]!.c);
   const d3 = [t3[0] - eye3[0], t3[1] - eye3[1], t3[2] - eye3[2]];

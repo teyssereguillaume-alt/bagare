@@ -7,6 +7,8 @@ import type { InputCmd, PlayerSlot } from '@shared/types/protocol';
 export class ServerPlayer {
   sim: SimState;
   hp = MAX_HEALTH;
+  /** Le joueur participe-t-il à la partie (emplacement occupé au début du match) ? */
+  active = false;
   /** Dernière entrée traitée (acquittée au client). */
   lastProcessedSeq = -1;
   /** Dernière entrée mise en file (anti-rejeu). */

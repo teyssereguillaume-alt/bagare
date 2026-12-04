@@ -5,7 +5,7 @@
  */
 
 export const GAME_NAME = 'DUEL ZONE';
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 // ---- Réseau / simulation -------------------------------------------------
 /** Fréquence d'envoi des instantanés réseau (ticks / seconde). */
@@ -34,7 +34,9 @@ export const INPUT_BURST = 20;
 export const MAX_INPUTS_PER_PACKET = 8;
 
 // ---- Salles ---------------------------------------------------------------
-export const MAX_PLAYERS = 2;
+/** Joueurs par salle (2 à 5, chacun pour soi). */
+export const MAX_PLAYERS = 5;
+export const MIN_PLAYERS = 2;
 export const ROOM_CODE_LENGTH = 6;
 /** Alphabet sans caractères ambigus (0/O, 1/I/L). */
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';

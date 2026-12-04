@@ -3,7 +3,7 @@
  * statistiques et bouton REVANCHE.
  */
 import { getMode } from '@shared/constants/modes';
-import type { MatchEndReason, RoomStateDTO, RoundEndReason } from '@shared/types/protocol';
+import { SLOTS, type MatchEndReason, type RoomStateDTO, type RoundEndReason } from '@shared/types/protocol';
 import { h } from './dom';
 
 export interface MatchStats {
@@ -33,7 +33,7 @@ const REASONS: Record<RoundEndReason, string> = {
 const MATCH_REASONS: Partial<Record<MatchEndReason, [string, string]>> = {
   timeout: ['Meilleur score à la fin du temps', 'Score inférieur à la fin du temps'],
   damage: ['Égalité au score : départagé aux dégâts infligés', 'Égalité au score : départagé aux dégâts infligés'],
-  forfeit: ['Victoire par abandon de l’adversaire', 'Défaite par abandon'],
+  forfeit: ['Victoire par abandon des adversaires', 'Défaite par abandon'],
 };
 
 export interface ResultsActions {
@@ -48,8 +48,8 @@ export class Results {
   readonly screen: HTMLDivElement;
   private readonly rematchBtn: HTMLButtonElement;
   private readonly rematchInfo: HTMLParagraphElement;
-  /** Derniers noms connus (l'adversaire peut avoir quitté la salle). */
-  private readonly names: [string, string] = ['Joueur 1', 'Joueur 2'];
+  /** Derniers noms connus (un adversaire peut avoir quitté la salle). */
+  private readonly names: string[] = SLOTS.map((i) => `Joueur ${i + 1}`);
 
   constructor(private readonly actions: ResultsActions) {
     this.banner = h('div', { class: 'banner hidden' });
@@ -64,22 +64,51 @@ export class Results {
 
   /** Mémorise les noms des joueurs à chaque état de salle reçu. */
   track(s: RoomStateDTO): void {
-    for (const i of [0, 1] as const) {
+    for (const i of SLOTS) {
       const p = s.players[i];
       if (p) this.names[i] = p.name;
     }
   }
 
+  /** Emplacements à afficher : les participants du match, sinon les présents. */
+  private slots(s: RoomStateDTO): number[] {
+    return s.participants.length > 0 ? s.participants.slice() : SLOTS.filter((i) => s.players[i]);
+  }
+
+  /** Scores : « A 2 – 1 B » à deux, sinon classement « A 3 • B 2 • C 0 ». */
+  private scoreLine(s: RoomStateDTO): string {
+    const slots = this.slots(s);
+    if (slots.length === 2) {
+      const [a, b] = slots as [number, number];
+      return `${this.names[a]}  ${s.scores[a]} – ${s.scores[b]}  ${this.names[b]}`;
+    }
+    return slots
+      .sort((a, b) => (s.scores[b] ?? 0) - (s.scores[a] ?? 0))
+      .map((i) => `${this.names[i]} ${s.scores[i] ?? 0}`)
+      .join(' • ');
+  }
+
   showRound(s: RoomStateDTO): void {
     const w = s.lastRoundWinner;
-    const draw = w === -1 || w === null;
-    const won = !draw && w === s.you;
-    const winnerName = !draw ? this.names[w as 0 | 1] : '';
+    const mode = getMode(s.mode);
+    // Cache-cache : chaque manche rapporte des points à plusieurs joueurs.
+    const gained = mode.hideSeek ? this.slots(s).filter((i) => (s.roundPoints[i] ?? 0) > 0) : [];
+    const myPts = s.roundPoints[s.you] ?? 0;
+    const draw = (w === -1 || w === null) && gained.length === 0;
+    const won = mode.hideSeek ? myPts > 0 : !draw && w === s.you;
+    const scores = this.scoreLine(s);
+    let title: string;
+    let reason: string;
+    if (mode.hideSeek && gained.length > 0) {
+      title = myPts > 0 ? `+${myPts} POINT${myPts > 1 ? 'S' : ''} !` : 'MANCHE PERDUE';
+      const who = gained.map((i) => `${this.names[i]} +${s.roundPoints[i]}`).join(', ');
+      reason = `${REASONS[s.lastRoundReason ?? 'found']} • ${who} • ${scores}`;
+    } else {
+      title = draw ? 'ÉGALITÉ !' : won ? 'MANCHE GAGNÉE !' : 'MANCHE PERDUE';
+      reason = draw ? `${REASONS.draw} • ${scores}` : `${this.names[w as number]} • ${REASONS[s.lastRoundReason ?? 'kill']} • ${scores}`;
+    }
     this.banner.className = `banner${won || draw ? '' : ' lose'}`;
-    this.banner.replaceChildren(
-      h('div', { class: 'title' }, draw ? 'ÉGALITÉ !' : won ? 'MANCHE GAGNÉE !' : 'MANCHE PERDUE'),
-      h('div', { class: 'reason' }, draw ? REASONS.draw : `${winnerName} • ${REASONS[s.lastRoundReason ?? 'kill']} • ${s.scores[0]} - ${s.scores[1]}`),
-    );
+    this.banner.replaceChildren(h('div', { class: 'title' }, title), h('div', { class: 'reason' }, reason));
   }
 
   hideRound(): void {
@@ -107,11 +136,11 @@ export class Results {
     this.screen.replaceChildren(
       h('div', { class: 'verdict' }, won ? 'VICTOIRE !' : draw ? 'MATCH NUL' : 'DÉFAITE…'),
       h('div', { class: 'mode-tag' }, `${mode.name} • ${mode.scoreUnit}`),
-      h('div', { class: 'final-score' }, `${this.names[0]}  ${s.scores[0]} – ${s.scores[1]}  ${this.names[1]}`),
+      this.slots(s).length <= 2 ? h('div', { class: 'final-score' }, this.scoreLine(s)) : this.ranking(s),
       draw
         ? h('div', { class: 'tagline' }, mode.hunt ? 'Égalité au nombre maximal de tours' : mode.hideSeek ? 'Égalité après la dernière manche' : 'Égalité parfaite, même aux dégâts infligés')
         : mode.hideSeek && s.matchEndReason === 'timeout'
-          ? h('div', { class: 'tagline' }, won ? 'Plus de manches gagnées après la dernière manche' : 'Moins de manches gagnées après la dernière manche')
+          ? h('div', { class: 'tagline' }, won ? 'Meilleur score après la dernière manche' : 'Score inférieur après la dernière manche')
         : mode.hunt && s.matchEndReason === 'timeout'
           ? h('div', { class: 'tagline' }, won ? 'Meilleur score après le dernier tour' : 'Score inférieur après le dernier tour')
           : reason
@@ -131,22 +160,50 @@ export class Results {
     this.updateRematch(s);
   }
 
+  /** Classement final (3 joueurs et plus). */
+  private ranking(s: RoomStateDTO): HTMLElement {
+    const slots = this.slots(s).sort((a, b) => (s.scores[b] ?? 0) - (s.scores[a] ?? 0));
+    let rank = 0;
+    let prev = Number.NaN;
+    const rows = slots.map((i, k) => {
+      const v = s.scores[i] ?? 0;
+      if (v !== prev) rank = k + 1;
+      prev = v;
+      const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}.`;
+      return h(
+        'li',
+        { class: `rank-row p${i}${i === s.you ? ' me' : ''}${i === s.matchWinner ? ' winner' : ''}` },
+        h('span', { class: 'rk' }, medal),
+        h('span', { class: 'rn' }, this.names[i] + (i === s.you ? ' (toi)' : '')),
+        h('span', { class: 'rs' }, String(v)),
+      );
+    });
+    return h('ol', { class: 'ranking' }, ...rows);
+  }
+
   updateRematch(s: RoomStateDTO): void {
     const me = s.players[s.you];
-    const other = s.players[s.you === 0 ? 1 : 0];
-    if (!other) {
+    const others = SLOTS.filter((i) => i !== s.you && s.players[i]).map((i) => s.players[i]!);
+    const offline = others.filter((p) => !p.connected);
+    const waiting = others.filter((p) => !p.wantsRematch);
+    const max = getMode(s.mode).maxPlayers;
+    if (others.length === 0) {
       this.rematchBtn.disabled = true;
-      this.rematchInfo.textContent = 'Ton adversaire a quitté la salle. Partage le code pour qu’un nouveau joueur te rejoigne.';
-    } else if (!other.connected) {
+      this.rematchInfo.textContent = 'Tes adversaires ont quitté la salle. Partage le code pour qu’un nouveau joueur te rejoigne.';
+    } else if (offline.length > 0) {
       this.rematchBtn.disabled = true;
-      this.rematchInfo.textContent = `${other.name} est déconnecté…`;
+      this.rematchInfo.textContent = `${offline.map((p) => p.name).join(', ')} ${offline.length > 1 ? 'sont déconnectés' : 'est déconnecté'}…`;
+    } else if (others.length + 1 > max) {
+      this.rematchBtn.disabled = true;
+      this.rematchInfo.textContent = `Le mode ${getMode(s.mode).name} se joue à ${max} joueurs maximum : choisis un autre mode (MODE / ARÈNE).`;
     } else {
       this.rematchBtn.disabled = !!me?.wantsRematch;
       this.rematchBtn.textContent = me?.wantsRematch ? 'EN ATTENTE…' : 'REVANCHE';
-      this.rematchInfo.textContent = other.wantsRematch
-        ? `${other.name} veut sa revanche !`
-        : me?.wantsRematch
-          ? `En attente de ${other.name}…`
+      const keen = others.filter((p) => p.wantsRematch);
+      this.rematchInfo.textContent = me?.wantsRematch
+        ? `En attente de ${waiting.map((p) => p.name).join(', ')}…`
+        : keen.length > 0
+          ? `${keen.map((p) => p.name).join(', ')} ${keen.length > 1 ? 'veulent' : 'veut'} une revanche !`
           : 'Une revanche se lance dans la même salle, sans nouveau code.';
     }
     this.rematchInfo.style.color = '#fff';

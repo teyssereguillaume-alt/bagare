@@ -3,7 +3,7 @@
  * Blindage. Les positions viennent toujours du serveur (instantanés).
  */
 import * as THREE from 'three';
-import { CENTER_TO_FEET, GRENADE } from '@shared/constants/game';
+import { CENTER_TO_FEET, GRENADE, MAX_PLAYERS } from '@shared/constants/game';
 import type { ProjectileSnap, ZoneSnap } from '@shared/types/protocol';
 import { outlineMaterial, toon } from './Materials';
 
@@ -54,7 +54,7 @@ export class GearVisuals {
     this.group.add(this.zone);
     this.grenadeProto = buildGrenade();
     this.flashProto = buildFlashbang();
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < MAX_PLAYERS; i++) {
       const g = new THREE.Group();
       const fill = new THREE.Mesh(
         new THREE.SphereGeometry(1.05, 24, 16),
@@ -136,14 +136,14 @@ export class GearVisuals {
 
   // ------------------------------------------------------------ Zone (roi de la colline)
   /** Affiche la zone ; sa couleur dépend de qui la tient (vu par `mySlot`). */
-  setZone(z: ZoneSnap | null, mySlot: 0 | 1): void {
+  setZone(z: ZoneSnap | null, mySlot: number): void {
     this.zone.visible = z !== null;
     if (!z) return;
     this.zone.position.set(z.x, z.y, z.z);
     // Rayon horizontal ; la colonne garde sa taille.
     for (const c of this.zone.children) if (c instanceof THREE.Mesh && c.geometry instanceof THREE.CylinderGeometry && c.name !== 'wall') c.scale.set(1 / z.r, 1, 1 / z.r);
     this.zone.scale.set(z.r, 1, z.r);
-    const state = z.s === 2 ? 'alert' : z.s === -1 ? 'neutral' : z.s === mySlot ? 'mine' : 'foe';
+    const state = z.s === -2 ? 'alert' : z.s === -1 ? 'neutral' : z.s === mySlot ? 'mine' : 'foe';
     if (state !== this.zoneState) {
       this.zoneState = state;
       const color = ZONE_COLORS[state];
@@ -156,8 +156,9 @@ export class GearVisuals {
   }
 
   // ------------------------------------------------------------ Blindage
-  setShield(slot: 0 | 1, on: boolean, x = 0, y = 0, z = 0): void {
-    const s = this.shields[slot]!;
+  setShield(slot: number, on: boolean, x = 0, y = 0, z = 0): void {
+    const s = this.shields[slot];
+    if (!s) return;
     s.visible = on;
     if (on) s.position.set(x, y - CENTER_TO_FEET + 0.95, z);
   }

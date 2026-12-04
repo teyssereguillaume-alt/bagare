@@ -128,7 +128,7 @@ describe('match à mort', () => {
     const t = setup('deathmatch');
     expect(t.until(() => t.room.phase === 'playing')).toBe(true);
     expect(t.kill(0)).toBe(true);
-    expect(t.room.scores).toEqual([1, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([1, 0]);
     expect(t.room.phase).toBe('playing');
     expect(t.room.respawnAt[1]).toBeGreaterThan(t.now);
     t.tick();
@@ -146,7 +146,7 @@ describe('match à mort', () => {
     expect(t.room.phase).toBe('matchEnd');
     expect(t.room.matchWinner).toBe(0);
     expect(t.room.matchEndReason).toBe('score');
-    expect(t.states[1]?.scores).toEqual([10, 0]);
+    expect(t.states[1]?.scores?.slice(0, 2)).toEqual([10, 0]);
   });
 
   it('égalité à la fin du temps : prolongation, la prochaine élimination gagne', () => {
@@ -256,12 +256,12 @@ describe('roi de la colline', () => {
     // Zone contestée : aucun point.
     Object.assign(b.sim, { x: zone!.x + 1, y: zone!.y + CENTER_TO_FEET, z: zone!.z });
     t.run(2 * TIME_SCALE);
-    expect(t.room.scores).toEqual([2, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([2, 0]);
     t.tick();
-    expect(t.snaps[0]?.zone?.s).toBe(2);
+    expect(t.snaps[0]?.zone?.s).toBe(-2);
     // Une élimination ne rapporte pas de point.
     expect(t.kill(0)).toBe(true);
-    expect(t.room.scores).toEqual([2, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([2, 0]);
   });
 
   it('la zone se déplace et alterne avec son symétrique', () => {
@@ -309,7 +309,7 @@ describe('duel de snipers', () => {
     t.tick([{ k: 0, y: Math.PI }, null]);
     expect(b.sim.alive).toBe(false);
     expect(t.room.phase).toBe('roundEnd');
-    expect(t.room.scores).toEqual([1, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([1, 0]);
     // Manche suivante : toujours la Longue-vue, toujours fatale.
     t.until(() => t.room.phase === 'playing');
     expect(a.sim.weapon).toBe(3);
@@ -326,6 +326,6 @@ describe('duel classique (inchangé)', () => {
     expect(t.room.phase).toBe('roundEnd');
     t.run(0.1);
     expect(t.arena().players[1].sim.alive).toBe(false);
-    expect(t.room.respawnAt).toEqual([0, 0]);
+    expect(t.room.respawnAt?.slice(0, 2)).toEqual([0, 0]);
   });
 });

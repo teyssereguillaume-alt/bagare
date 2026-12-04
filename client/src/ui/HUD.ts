@@ -6,7 +6,7 @@ import { getClass, type ClassId } from '@shared/constants/classes';
 import { GRENADE, MAX_HEALTH } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
 import { WEAPONS } from '@shared/constants/weapons';
-import type { KillFeedEvent, PlayerSlot, RoomStateDTO } from '@shared/types/protocol';
+import { SLOTS, type KillFeedEvent, type RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
 
 export interface HudFrame {
@@ -36,18 +36,25 @@ export interface HudGear {
   grenades: number;
 }
 
+interface ScoreBoxEls {
+  box: HTMLDivElement;
+  name: HTMLSpanElement;
+  sc: HTMLSpanElement;
+  conn: HTMLSpanElement;
+  pips: HTMLDivElement;
+  mid: HTMLDivElement;
+}
+
 const PING_COLORS = { step: 'step', shot: 'shot', grenade: 'grenade' } as const;
 
 export class HUD {
   readonly el: HTMLDivElement;
-  private readonly name0: HTMLSpanElement;
-  private readonly name1: HTMLSpanElement;
-  private readonly sc0: HTMLSpanElement;
-  private readonly sc1: HTMLSpanElement;
-  private readonly conn0: HTMLSpanElement;
-  private readonly conn1: HTMLSpanElement;
-  private readonly pips0: HTMLDivElement;
-  private readonly pips1: HTMLDivElement;
+  /** Tableau des scores : une case par emplacement, réparties à gauche et à droite du chrono. */
+  private readonly boxes: ScoreBoxEls[];
+  private readonly hudTop: HTMLDivElement;
+  private readonly sideL: HTMLDivElement;
+  private readonly sideR: HTMLDivElement;
+  private layoutKey = '';
   private readonly timerBox: HTMLDivElement;
   private readonly timer: HTMLSpanElement;
   private readonly roundLabel: HTMLSpanElement;
@@ -100,18 +107,17 @@ export class HUD {
   showFps = false;
 
   constructor() {
-    const scoreBox = (slot: 0 | 1, name: HTMLSpanElement, sc: HTMLSpanElement, conn: HTMLSpanElement, pips: HTMLDivElement) =>
-      slot === 0
-        ? h('div', { class: 'score-box p0' }, conn, h('div', {}, name, pips), sc)
-        : h('div', { class: 'score-box p1' }, sc, h('div', {}, name, pips), conn);
-    this.name0 = h('span', { class: 'nm' });
-    this.name1 = h('span', { class: 'nm' });
-    this.sc0 = h('span', { class: 'sc' }, '0');
-    this.sc1 = h('span', { class: 'sc' }, '0');
-    this.conn0 = h('span', { class: 'conn', title: 'Connexion' });
-    this.conn1 = h('span', { class: 'conn', title: 'Connexion' });
-    this.pips0 = h('div', { class: 'pips' });
-    this.pips1 = h('div', { class: 'pips' });
+    this.boxes = SLOTS.map((slot) => {
+      const name = h('span', { class: 'nm' });
+      const sc = h('span', { class: 'sc' }, '0');
+      const conn = h('span', { class: 'conn', title: 'Connexion' });
+      const pips = h('div', { class: 'pips' });
+      const mid = h('div', {}, name, pips);
+      const box = h('div', { class: `score-box p${slot}` }, conn, mid, sc);
+      return { box, name, sc, conn, pips, mid };
+    });
+    this.sideL = h('div', { class: 'score-side left' });
+    this.sideR = h('div', { class: 'score-side right' });
     this.timer = h('span', { class: 'tm' }, '1:30');
     this.roundLabel = h('span', { class: 'rd' }, 'Manche 1');
     this.timerBox = h('div', { class: 'timer-box' }, this.timer, this.roundLabel);
@@ -151,7 +157,7 @@ export class HUD {
     this.clickToPlay = h('div', { class: 'click-to-play hidden' }, 'Clique pour reprendre le contrôle');
     this.dmgLayer = h('div', {});
     this.pingDir = h('div', { class: 'ping-dir' });
-    this.hintArrow = h('div', { class: 'hint-arrow hidden' }, h('i'), h('span', {}, 'ONDE'));
+    this.hintArrow = h('div', { class: 'hint-arrows hidden' });
     this.modeInfo = h('div', { class: 'mode-info hidden' });
     this.zoneDist = h('span', { class: 'zm-dist' });
     this.zoneMarker = h('div', { class: 'zone-marker hidden' }, h('span', { class: 'zm-icon' }, '👑'), this.zoneDist);
@@ -181,7 +187,7 @@ export class HUD {
       this.reloadBox,
       this.blindfold,
       this.flashed,
-      h('div', { class: 'hud-top' }, scoreBox(0, this.name0, this.sc0, this.conn0, this.pips0), this.timerBox, scoreBox(1, this.name1, this.sc1, this.conn1, this.pips1)),
+      (this.hudTop = h('div', { class: 'hud-top' }, this.sideL, this.timerBox, this.sideR)),
       this.modeInfo,
       this.notice,
       this.killfeed,
@@ -236,20 +242,39 @@ export class HUD {
     this.state = s;
     // Chasse : ni vie, ni atout, ni grenade, une seule arme (masqués).
     this.el.classList.toggle('hunt', getMode(s.mode).hunt);
-    const p0 = s.players[0];
-    const p1 = s.players[1];
-    this.name0.textContent = (p0?.name ?? '—') + (s.you === 0 ? ' (toi)' : '');
-    this.name1.textContent = (p1?.name ?? '—') + (s.you === 1 ? ' (toi)' : '');
-    this.sc0.textContent = String(s.scores[0]);
-    this.sc1.textContent = String(s.scores[1]);
-    this.conn0.classList.toggle('off', !p0?.connected);
-    this.conn1.classList.toggle('off', !p1?.connected);
-    for (const [pips, score] of [
-      [this.pips0, s.scores[0]],
-      [this.pips1, s.scores[1]],
-    ] as const) {
+    // Emplacements occupés : la moitié à gauche du chrono, le reste à droite.
+    const slots = SLOTS.filter((i) => s.players[i]);
+    const half = Math.ceil(slots.length / 2);
+    const left = slots.slice(0, half);
+    const right = slots.slice(half);
+    const key = `${left.join(',')}|${right.join(',')}`;
+    if (key !== this.layoutKey) {
+      this.layoutKey = key;
+      const place = (side: HTMLDivElement, list: readonly number[], isLeft: boolean) => {
+        side.replaceChildren(
+          ...list.map((i) => {
+            const b = this.boxes[i]!;
+            // Côté gauche : connexion, nom, score ; côté droit : en miroir.
+            if (isLeft) b.box.replaceChildren(b.conn, b.mid, b.sc);
+            else b.box.replaceChildren(b.sc, b.mid, b.conn);
+            return b.box;
+          }),
+        );
+      };
+      place(this.sideL, left, true);
+      place(this.sideR, right, false);
+      this.hudTop.classList.toggle('multi', slots.length > 2);
+    }
+    for (const i of slots) {
+      const p = s.players[i]!;
+      const b = this.boxes[i]!;
+      const score = s.scores[i] ?? 0;
+      b.name.textContent = p.name + (s.you === i ? ' (toi)' : '');
+      b.sc.textContent = String(score);
+      b.conn.classList.toggle('off', !p.connected);
+      b.box.classList.toggle('me', s.you === i);
       // Pastilles pour les petits scores ; au-delà, le score affiché suffit.
-      pips.replaceChildren(...(s.target <= 10 ? Array.from({ length: s.target }, (_, i) => h('span', { class: `pip${i < score ? ' on' : ''}` })) : []));
+      b.pips.replaceChildren(...(s.target <= 10 && slots.length <= 2 ? Array.from({ length: s.target }, (_, k) => h('span', { class: `pip${k < score ? ' on' : ''}` })) : []));
     }
     const mode = getMode(s.mode);
     if (mode.kind === 'rounds') this.roundLabel.textContent = s.phase === 'sudden' ? 'MORT SUBITE' : `Manche ${Math.max(1, s.round)}`;
@@ -366,10 +391,14 @@ export class HUD {
    * Cache-cache : flèche de l'indice autour du viseur (angle relatif à la
    * caméra, 0 = devant ; null : retirée). Elle ne donne qu'une direction.
    */
-  setHintArrow(angle: number | null): void {
-    const on = angle !== null;
+  /** Flèches de l'onde (une par joueur caché), angles relatifs au regard ; null : retirées. */
+  setHintArrow(angles: readonly number[] | null): void {
+    const on = angles !== null && angles.length > 0;
     if (this.hintArrow.classList.contains('hidden') === on) this.hintArrow.classList.toggle('hidden', !on);
-    if (on) this.hintArrow.style.transform = `rotate(${angle.toFixed(3)}rad)`;
+    if (!on) return;
+    while (this.hintArrow.children.length < angles.length) this.hintArrow.append(h('div', { class: 'hint-arrow' }, h('i'), h('span', {}, 'ONDE')));
+    while (this.hintArrow.children.length > angles.length) this.hintArrow.lastElementChild!.remove();
+    angles.forEach((a, k) => ((this.hintArrow.children[k] as HTMLElement).style.transform = `rotate(${a.toFixed(3)}rad)`));
   }
 
   get hintArrowShown(): boolean {
@@ -439,13 +468,13 @@ export class HUD {
     setTimeout(() => i.remove(), 1200);
   }
 
-  feed(ev: KillFeedEvent, names: [string, string]): void {
+  feed(ev: KillFeedEvent, names: readonly string[]): void {
     const wp = ev.weapon === GRENADE.weaponId ? GRENADE.name : (WEAPONS[ev.weapon]?.name ?? '');
-    const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim]);
+    const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim] ?? '?');
     const row =
       ev.killer === null || ev.killer === ev.victim
         ? h('div', { class: 'kf' }, victim, h('span', { class: 'wp' }, 's’est auto-éliminé'))
-        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer as PlayerSlot]), h('span', { class: 'wp' }, `[${wp}${ev.headshot ? ' • TÊTE' : ''}]`), victim);
+        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer] ?? '?'), h('span', { class: 'wp' }, `[${wp}${ev.headshot ? ' • TÊTE' : ''}]`), victim);
     this.killfeed.prepend(row);
     while (this.killfeed.children.length > 4) this.killfeed.lastElementChild?.remove();
     setTimeout(() => row.remove(), 6000);

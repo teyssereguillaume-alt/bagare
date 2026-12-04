@@ -64,8 +64,11 @@ export class InputManager {
       const r = this.canvas.requestPointerLock({ unadjustedMovement: true } as never) as unknown as Promise<void> | undefined;
       if (r && typeof r.catch === 'function') {
         r.catch(() => {
+          // Second essai sans option (navigateurs qui ne la gèrent pas) ; un refus
+          // (geste utilisateur expiré…) est ignoré : un clic suffira à réessayer.
           try {
-            void this.canvas.requestPointerLock();
+            const r2 = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+            if (r2 && typeof r2.catch === 'function') r2.catch(() => undefined);
           } catch {
             /* le navigateur refusera silencieusement */
           }

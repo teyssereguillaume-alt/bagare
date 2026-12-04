@@ -3,7 +3,7 @@
  * et interpolation de l'adversaire et des projectiles.
  */
 import { INTERP_DELAY_MS } from '@shared/constants/game';
-import type { PlayerSlot, PlayerSnap, ProjectileSnap, RoomStateDTO, Snapshot } from '@shared/types/protocol';
+import type { PlayerSnap, ProjectileSnap, RoomStateDTO, Snapshot } from '@shared/types/protocol';
 
 export class NetworkState {
   room: RoomStateDTO | null = null;
@@ -70,7 +70,7 @@ export class NetworkState {
   }
 
   /** État interpolé d'un joueur au temps de rendu. */
-  interpolatePlayer(slot: PlayerSlot, t = this.renderTime()): PlayerSnap | null {
+  interpolatePlayer(slot: number, t = this.renderTime()): PlayerSnap | null {
     const br = this.bracket(t);
     if (!br) return null;
     const [a, b, k] = br;

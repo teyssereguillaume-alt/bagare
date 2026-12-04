@@ -7,6 +7,7 @@ import { GRENADE } from '@shared/constants/game';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
 import { MAP_LIST } from '@shared/maps';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
+import { SLOTS } from '@shared/types/protocol';
 import { h } from './dom';
 
 export interface LobbyActions {
@@ -67,6 +68,7 @@ export class Lobby {
         h('span', { class: 'mode-icon' }, MODE_ICON[m.id]),
         h('span', { class: 'mode-name' }, m.name),
         h('span', { class: 'mode-desc' }, m.description),
+        m.maxPlayers < 5 ? h('span', { class: 'mode-cap' }, `${m.maxPlayers} joueurs max`) : null,
       ) as HTMLButtonElement;
       card.addEventListener('click', () => {
         if (this.state?.mode === m.id) return;
@@ -122,7 +124,7 @@ export class Lobby {
         { class: 'panel lobby' },
         h('h2', {}, 'SALLE PRIVÉE'),
         h('div', { class: 'lobby-code' }, this.codeEl, h('div', { class: 'row' }, copyCode, copyLink)),
-        h('p', { class: 'muted' }, "Envoie ce code à ton adversaire. Il pourra rejoindre avec « REJOINDRE UNE SALLE »."),
+        h('p', { class: 'muted' }, "Envoie ce code à tes adversaires (jusqu’à 4) : ils rejoignent avec « REJOINDRE UNE SALLE »."),
         this.players,
         h('h3', { class: 'map-title' }, 'MODE DE JEU'),
         modes,
@@ -172,12 +174,12 @@ export class Lobby {
   update(s: RoomStateDTO): void {
     this.state = s;
     this.codeEl.textContent = s.code;
-    const card = (p: LobbyPlayer | null, slot: 0 | 1) => {
+    const card = (p: LobbyPlayer | null, slot: number) => {
       if (!p) return h('div', { class: `pcard empty p${slot}` }, 'En attente d’un adversaire…', h('span', { class: 'dot wait' }));
       const you = slot === s.you ? ' (toi)' : '';
       return h(
         'div',
-        { class: `pcard p${slot}` },
+        { class: `pcard p${slot}${slot === s.you ? ' me' : ''}`, 'data-slot': String(slot) },
         h('div', { class: 'avatar' }),
         h('div', { class: 'pname' }, p.name + you),
         classBadge(p.cls),
@@ -193,10 +195,18 @@ export class Lobby {
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
     }
+    const members = SLOTS.filter((i) => s.players[i]);
+    const count = members.length;
     for (const [id, card] of this.modeCards) {
       const on = id === s.mode;
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
+      // Mode limité (Chasse : 2 joueurs) : grisé quand le salon compte trop de monde.
+      const max = getMode(id).maxPlayers;
+      const tooMany = count > max;
+      card.classList.toggle('locked', tooMany);
+      card.disabled = tooMany;
+      card.title = tooMany ? `Se joue à ${max} joueurs maximum` : '';
     }
     const hunt = getMode(s.mode).hunt;
     const hide = getMode(s.mode).hideSeek;
@@ -212,18 +222,31 @@ export class Lobby {
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
     }
-    this.players.replaceChildren(card(s.players[0], 0), h('div', { class: 'vs' }, 'VS'), card(s.players[1], 1));
+    // Deux joueurs : face-à-face avec « VS » ; au-delà : grille de toutes les places.
+    if (count <= 2) {
+      const a = members[0] ?? s.you;
+      const b = members[1] ?? SLOTS.find((i) => i !== a)!;
+      this.players.classList.remove('multi');
+      this.players.replaceChildren(card(s.players[a] ?? null, a), h('div', { class: 'vs' }, 'VS'), card(s.players[b] ?? null, b));
+    } else {
+      this.players.classList.add('multi');
+      this.players.replaceChildren(...members.map((i) => card(s.players[i]!, i)));
+    }
     const me = s.players[s.you];
-    const other = s.players[s.you === 0 ? 1 : 0];
+    const others = members.filter((i) => i !== s.you).map((i) => s.players[i]!);
+    const notReady = others.filter((p) => !p.ready);
+    const max = getMode(s.mode).maxPlayers;
     this.readyBtn.textContent = me?.ready ? 'ANNULER' : 'PRÊT !';
     this.readyBtn.className = `btn big ${me?.ready ? 'ghost' : 'green'}`;
-    this.hint.textContent = !other
-      ? 'La partie commencera quand les deux joueurs seront prêts.'
-      : me?.ready && !other.ready
-        ? `En attente de ${other.name}…`
+    const room = count < max ? ` (${count}/${max} joueurs : partage le code pour inviter d’autres joueurs)` : ` (${count}/${max} joueurs)`;
+    this.hint.textContent =
+      others.length === 0
+        ? `La partie commencera quand tout le monde sera prêt (2 à ${max} joueurs).`
         : !me?.ready
-          ? 'Clique sur PRÊT quand tu veux commencer !'
-          : 'C’est parti !';
+          ? `Clique sur PRÊT quand tu veux commencer !${room}`
+          : notReady.length > 0
+            ? `En attente de ${notReady.map((p) => p.name).join(', ')}…`
+            : 'C’est parti !';
   }
 }
 

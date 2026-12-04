@@ -68,10 +68,13 @@ describe('serveur HTTP', () => {
 });
 
 describe('salles privées', () => {
-  it('crée, rejoint, refuse un 3e joueur et les codes invalides', async () => {
+  it('crée, rejoint jusqu’à 5 joueurs, refuse le 6e et les codes invalides', async () => {
     const a = await bot();
     const b = await bot();
     const c = await bot();
+    const d = await bot();
+    const e = await bot();
+    const f = await bot();
 
     const created = await a.create('Alice');
     expect(created.ok).toBe(true);
@@ -79,11 +82,12 @@ describe('salles privées', () => {
     const code = created.state.code;
     expect(code).toMatch(/^[A-Z0-9]{6}$/);
     expect(created.state.phase).toBe('lobby');
+    expect(created.state.players).toHaveLength(5);
 
-    const bad = await c.join('ABC', 'Charlie');
+    const bad = await f.join('ABC', 'Fanny');
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.code).toBe('INVALID_CODE');
-    const missing = await c.join('ZZZZZZ', 'Charlie');
+    const missing = await f.join('ZZZZZZ', 'Fanny');
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.code).toBe('ROOM_NOT_FOUND');
 
@@ -91,8 +95,15 @@ describe('salles privées', () => {
     expect(joined.ok).toBe(true);
     await waitFor(() => a.state?.players[1]?.name === 'Bob', 2000, 'Alice voit Bob');
     expect(b.state?.you).toBe(1);
+    for (const [x, name] of [[c, 'Charlie'], [d, 'Dana'], [e, 'Eli']] as const) {
+      const r = await x.join(code, name);
+      expect(r.ok).toBe(true);
+    }
+    await waitFor(() => a.state?.players.filter(Boolean).length === 5, 2000, 'Alice voit les 5 joueurs');
+    expect([c.state?.you, d.state?.you, e.state?.you]).toEqual([2, 3, 4]);
+    expect(e.state?.players.map((p) => p?.name)).toEqual(['Alice', 'Bob', 'Charlie', 'Dana', 'Eli']);
 
-    const full = await c.join(code, 'Charlie');
+    const full = await f.join(code, 'Fanny');
     expect(full.ok).toBe(false);
     if (!full.ok) expect(full.code).toBe('ROOM_FULL');
 
@@ -101,15 +112,15 @@ describe('salles privées', () => {
     if (!again.ok) expect(again.code).toBe('ALREADY_IN_ROOM');
 
     // Isolation : une autre salle ne reçoit pas les événements de la première.
-    const other = await c.create('Charlie');
+    const other = await f.create('Fanny');
     expect(other.ok).toBe(true);
-    const before = c.stateCount;
+    const before = f.stateCount;
     a.setReady(true);
-    await waitFor(() => b.state?.players[0]?.ready === true, 2000, 'prêt diffusé');
-    expect(c.stateCount).toBe(before);
-    expect(c.state?.players[1]).toBeNull();
+    await waitFor(() => e.state?.players[0]?.ready === true, 2000, 'prêt diffusé');
+    expect(f.stateCount).toBe(before);
+    expect(f.state?.players[1]).toBeNull();
 
-    for (const x of [a, b, c]) x.close();
+    for (const x of [a, b, c, d, e, f]) x.close();
   });
 });
 
@@ -171,7 +182,7 @@ describe('match complet', () => {
     }
     await waitFor(() => a.state?.phase === 'matchEnd', 3000, 'fin du match');
     expect(a.state?.matchWinner).toBe(0);
-    expect(a.state?.scores).toEqual([ROUNDS_TO_WIN, 1]);
+    expect(a.state?.scores?.slice(0, 2)).toEqual([ROUNDS_TO_WIN, 1]);
     expect(b.state?.matchWinner).toBe(0);
     expect(b.state?.matchEndReason).toBe('score');
 
@@ -181,7 +192,7 @@ describe('match complet', () => {
     expect(b.state?.phase).toBe('matchEnd');
     b.rematch();
     await waitFor(() => a.state?.phase === 'countdown' && a.state.round === 1, 2000, 'revanche lancée');
-    expect(a.state?.scores).toEqual([0, 0]);
+    expect(a.state?.scores?.slice(0, 2)).toEqual([0, 0]);
     expect(a.state?.code).toBe(code);
     await waitFor(() => a.state?.phase === 'playing', 3000, 'revanche en jeu');
 
@@ -415,7 +426,7 @@ describe("choix de l'arène", () => {
     b.socket.emit('room:lobby');
     await waitFor(() => a.state?.phase === 'lobby' && b.state?.phase === 'lobby', 2000, 'retour au salon');
     await waitFor(() => a.notices.some((n) => n.includes('revenu au salon')), 2000, 'notification retour');
-    expect(a.state?.scores).toEqual([0, 0]);
+    expect(a.state?.scores?.slice(0, 2)).toEqual([0, 0]);
     expect(a.state?.players[0]?.ready).toBe(false);
     expect(a.state?.players[1]?.ready).toBe(false);
     a.socket.emit('room:map', { mapId: 'desert-arena' });

@@ -234,7 +234,7 @@ describe('mode Chasse', () => {
     const ev = t.hunts[0]!.at(-1)!;
     expect(ev).toMatchObject({ shooter: 0, part: 'head', points: HUNT.points.head, timeout: false });
     expect(t.hunts[1]!.at(-1)).toEqual(ev);
-    expect(t.room.scores).toEqual([40, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([40, 0]);
     expect(t.step()).toBe('result');
     // Trou dans le muret de B (index 1), pas dans celui de A (la balle passe au-dessus).
     const holes = t.arena().hunt!.holes;
@@ -280,7 +280,7 @@ describe('mode Chasse', () => {
     t.shootAt(0, [-5, 0.5, -HUNT.wallZ]);
     expect(t.hunts[0]!.at(-1)).toMatchObject({ part: null, points: 0 });
     expect(t.arena().hunt!.holes).toHaveLength(1);
-    expect(t.room.scores).toEqual([0, 0]);
+    expect(t.room.scores?.slice(0, 2)).toEqual([0, 0]);
   });
 
   it('la proie cachée n’est jamais transmise au chasseur ; un trou la rend visible', () => {

@@ -8,7 +8,9 @@ import type { HuntPart } from '../constants/hunt';
 import type { ModeId } from '../constants/modes';
 import type { SimState } from '../sim/state';
 
-export type PlayerSlot = 0 | 1;
+/** Emplacement d'un joueur dans la salle (0 à MAX_PLAYERS - 1). */
+export type PlayerSlot = 0 | 1 | 2 | 3 | 4;
+export const SLOTS: readonly PlayerSlot[] = [0, 1, 2, 3, 4];
 
 export type RoomPhase =
   | 'lobby' // attente des joueurs / des « prêt »
@@ -67,8 +69,14 @@ export interface RoomStateDTO {
   phase: RoomPhase;
   /** Emplacement du destinataire. */
   you: PlayerSlot;
-  players: [LobbyPlayer | null, LobbyPlayer | null];
-  scores: [number, number];
+  /** Un élément par emplacement (MAX_PLAYERS), null : place libre. */
+  players: (LobbyPlayer | null)[];
+  /** Score de chaque emplacement. */
+  scores: number[];
+  /** Emplacements engagés dans le match en cours (vide au salon). */
+  participants: PlayerSlot[];
+  /** Points gagnés par chacun pendant la dernière manche (cache-cache). */
+  roundPoints: number[];
   round: number;
   /** Mode de jeu choisi dans le salon. */
   mode: ModeId;
@@ -200,6 +208,8 @@ export interface HideSeekSnap {
   nh: number;
   /** Recharge restante de la flashbang (s) ; envoyée au joueur caché seulement. */
   fc: number;
+  /** Joueurs cachés encore à trouver. */
+  hl: number;
   /** Aveuglement du chercheur : temps restant et durée totale (s réelles ; 0 : pas aveuglé). */
   bl: number;
   bd: number;
@@ -207,6 +217,8 @@ export interface HideSeekSnap {
 
 /** Cache-cache : une flashbang vient d'éclater. */
 export interface FlashEvent {
+  /** Lanceur de la flashbang. */
+  by: PlayerSlot;
   pos: [number, number, number];
   /** Le chercheur a-t-il vu l'éclair (donc est-il aveuglé) ? */
   blinded: boolean;
@@ -223,9 +235,10 @@ export interface HintEvent {
   n: number;
   /**
    * Chercheur : direction horizontale (lacet, même convention que la caméra)
-   * vers le joueur caché. Joueur caché : null (il est seulement prévenu).
+   * vers chaque joueur caché encore en jeu. Joueur caché : null (il est
+   * seulement prévenu).
    */
-  dir: number | null;
+  dirs: number[] | null;
 }
 
 /** Étape d'un tour de chasse. */
@@ -262,13 +275,13 @@ export interface ZoneSnap {
   y: number;
   z: number;
   r: number;
-  /** -1 : libre, 0/1 : tenue par ce joueur, 2 : contestée. */
-  s: -1 | 0 | 1 | 2;
+  /** -1 : libre, -2 : contestée (plusieurs joueurs), sinon emplacement du joueur seul dedans. */
+  s: number;
   /** Heure serveur du prochain déplacement. */
   n: number;
 }
 
-/** Tir d'un joueur, diffusé à l'adversaire pour les effets visuels. */
+/** Tir d'un joueur, diffusé aux autres joueurs pour les effets visuels. */
 export interface ShotEvent {
   shooter: PlayerSlot;
   weapon: number;
@@ -355,7 +368,7 @@ export interface ClientToServerEvents {
   'room:class': (payload: { cls: ClassId }) => void;
   'room:mode': (payload: { mode: ModeId }) => void;
   'room:rematch': () => void;
-  /** Après un match : retour au salon des deux joueurs (pour changer d'arène). */
+  /** Après un match : retour au salon de tous les joueurs (pour changer d'arène). */
   'room:lobby': () => void;
   input: (cmds: InputCmd[]) => void;
   'time:ping': (clientTime: number, ack: (serverTime: number) => void) => void;

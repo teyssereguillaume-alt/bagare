@@ -48,8 +48,10 @@ export interface ModeConfig {
   zone: boolean;
   /** Chasse : terrain à murets destructibles, tours chasseur / proie (constants/hunt.ts). */
   hunt: boolean;
-  /** Cache-cache : un joueur déguisé en objet, l'autre le cherche (constants/hideseek.ts). */
+  /** Cache-cache : un chercheur, les autres déguisés en objets (constants/hideseek.ts). */
   hideSeek: boolean;
+  /** Nombre maximal de joueurs dans ce mode (la Chasse se joue à deux). */
+  maxPlayers: number;
 }
 
 /** Roi de la colline : zone de contrôle. */
@@ -65,6 +67,7 @@ export const ZONE = {
 } as const;
 
 const BASE = {
+  maxPlayers: 5,
   overtime: 0,
   respawn: 3,
   lockedWeapon: -1,
@@ -155,15 +158,16 @@ export const MODES: readonly ModeConfig[] = [
     lockedWeapon: 3,
     medkits: false,
     hunt: true,
+    maxPlayers: 2,
   },
   {
     ...BASE,
     id: 'hideseek',
     name: 'Cache-cache',
-    description: `L’un se déguise en objet de l’arène (E : nouveau déguisement toutes les ${HIDESEEK.disguiseCooldown} s), l’autre a ${HIDESEEK.seekTime / 60} min pour le trouver et lui tirer dessus. Toutes les ${HIDESEEK.hintEvery} s, une onde donne sa direction au chercheur ; G : flashbang qui aveugle le chercheur ${HIDESEEK.flashBlind} s (recharge ${HIDESEEK.flashCooldown} s). Rôles échangés à chaque manche, premier à ${HIDESEEK.target}.`,
+    description: `Un chercheur contre tous : les autres se déguisent en objets de l’arène (E : nouveau déguisement toutes les ${HIDESEEK.disguiseCooldown} s) et il a ${HIDESEEK.seekTime / 60} min pour les trouver et leur tirer dessus. Toutes les ${HIDESEEK.hintEvery} s, une onde donne au chercheur la direction de chaque joueur caché ; G : flashbang qui l’aveugle ${HIDESEEK.flashBlind} s (recharge ${HIDESEEK.flashCooldown} s). +1 point par joueur trouvé pour le chercheur, +1 pour chaque joueur jamais trouvé ; le rôle de chercheur tourne à chaque manche, premier à ${HIDESEEK.target} points.`,
     kind: 'rounds',
     target: HIDESEEK.target,
-    scoreUnit: 'manches',
+    scoreUnit: 'points',
     duration: HIDESEEK.seekTime,
     medkits: false,
     hideSeek: true,
