@@ -1,0 +1,29 @@
+# Dépendances
+node_modules/
+
+# Builds
+client/dist/
+server/dist/
+*.tsbuildinfo
+
+# Environnement et secrets
+.env
+.env.*
+!.env.example
+
+# Tests / captures / archives
+e2e-screenshots/
+coverage/
+DUEL-ZONE.zip
+
+# Journaux et fichiers temporaires
+*.log
+npm-debug.log*
+tmp/
+.cache/
+
+# Systèmes et éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
