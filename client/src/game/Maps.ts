@@ -812,18 +812,20 @@ function addDecal(dcl: DecalDef, batch: StaticBatcher): void {
 // ---------------------------------------------------------------- Ciel et décors lointains
 function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animated: Animator[], disposables: { dispose(): void }[]): void {
   const [hx, hz] = def.halfSize;
+  // Facteur d'agrandissement de l'arène : toit et décors lointains suivent.
+  const k = def.scale ?? 1;
   switch (def.style) {
     case 'factory': {
       // Toit : poutres et verrières (pas de collision)
-      const beam = new THREE.BoxGeometry(hx * 2 + 2, 0.6, 0.5);
-      for (let z = -hz + 4; z <= hz - 4; z += 8) batch.add(beam, toon(0x3d6fb6), T(0, 12.2, z));
+      const beam = new THREE.BoxGeometry(hx * 2 + 2 * k, 0.6 * k, 0.5 * k);
+      for (let z = -hz + 4 * k; z <= hz - 4 * k; z += 8 * k) batch.add(beam, toon(0x3d6fb6), T(0, 12.2 * k, z));
       beam.dispose();
       const glass = new THREE.Mesh(
-        new THREE.PlaneGeometry(hx * 2 + 2, hz * 2 + 2),
+        new THREE.PlaneGeometry(hx * 2 + 2 * k, hz * 2 + 2 * k),
         new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }),
       );
       glass.rotation.x = Math.PI / 2;
-      glass.position.y = 12.6;
+      glass.position.y = 12.6 * k;
       group.add(glass);
       break;
     }
@@ -832,14 +834,14 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
       const colors = [0xf4a261, 0x90be6d, 0x8ecae6, 0xe5989b, 0xb5838d, 0xffd166];
       let i = 0;
       for (let a = 0; a < Math.PI * 2; a += 0.16, i++) {
-        const r = 52 + ((i * 37) % 23);
-        const height = 18 + ((i * 53) % 26);
-        const width = 7 + ((i * 29) % 6);
+        const r = (52 + ((i * 37) % 23)) * k;
+        const height = (18 + ((i * 53) % 26)) * k;
+        const width = (7 + ((i * 29) % 6)) * k;
         const g = worldBox(width, height, width, 3.2);
         batch.add(g, toon(0xffffff, { map: facadeTexture(colors[i % colors.length]!) }), T(Math.cos(a) * r * 1.15, height / 2, Math.sin(a) * r * 0.85));
         g.dispose();
       }
-      addClouds(group, animated, 10, 0xffffff);
+      addClouds(group, animated, 10, 0xffffff, k);
       break;
     }
     case 'space': {
@@ -886,9 +888,9 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
       const mat = toon(0xffffff, { map: rockTexture() });
       let i = 0;
       for (let a = 0.2; a < Math.PI * 2; a += 0.45, i++) {
-        const r = 75 + ((i * 41) % 30);
-        const height = 16 + ((i * 47) % 22);
-        const width = 14 + ((i * 31) % 16);
+        const r = (75 + ((i * 41) % 30)) * k;
+        const height = (16 + ((i * 47) % 22)) * k;
+        const width = (14 + ((i * 31) % 16)) * k;
         const g = worldBox(width, height, width * 0.7, 6);
         batch.add(g, mat, T(Math.cos(a) * r, height / 2 - 1, Math.sin(a) * r));
         g.dispose();
@@ -901,14 +903,14 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
       sun.position.set(-60, 110, 40);
       sun.lookAt(0, 0, 0);
       group.add(sun);
-      addClouds(group, animated, 5, 0xfff8ec);
+      addClouds(group, animated, 5, 0xfff8ec, k);
       break;
     }
   }
   void disposables;
 }
 
-function addClouds(group: THREE.Group, animated: Animator[], n: number, color: number): void {
+function addClouds(group: THREE.Group, animated: Animator[], n: number, color: number, k = 1): void {
   const mat = new THREE.MeshToonMaterial({ color, fog: false });
   const puff = new THREE.SphereGeometry(1, 12, 8);
   const clouds: THREE.Group[] = [];
@@ -921,15 +923,15 @@ function addClouds(group: THREE.Group, animated: Animator[], n: number, color: n
       c.add(m);
     }
     const a = (i / n) * Math.PI * 2 + 0.4;
-    c.position.set(Math.cos(a) * (55 + (i % 3) * 15), 34 + (i % 4) * 4, Math.sin(a) * (45 + (i % 2) * 15));
-    c.scale.setScalar(1 + (i % 3) * 0.3);
+    c.position.set(Math.cos(a) * (55 + (i % 3) * 15) * k, (34 + (i % 4) * 4) * k, Math.sin(a) * (45 + (i % 2) * 15) * k);
+    c.scale.setScalar((1 + (i % 3) * 0.3) * k);
     group.add(c);
     clouds.push(c);
   }
   animated.push((dt) => {
     for (const c of clouds) {
       c.position.x += dt * 0.8;
-      if (c.position.x > 110) c.position.x = -110;
+      if (c.position.x > 110 * k) c.position.x = -110 * k;
     }
   });
 }

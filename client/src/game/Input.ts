@@ -1,6 +1,11 @@
 /**
  * Entrées clavier / souris. Les touches sont identifiées par leur position
  * physique (event.code) : ZQSD sur AZERTY = WASD sur QWERTY.
+ *
+ * Mode tactile (téléphones, tablettes) : pas de capture de la souris ; le jeu
+ * est « pris en main » tant qu'il n'est pas en pause, et les commandes tactiles
+ * (ui/TouchControls.ts) fournissent les touches maintenues, les appuis et les
+ * mouvements de caméra.
  */
 import { KEY } from '@shared/types/protocol';
 
@@ -17,6 +22,10 @@ export class InputManager {
   private weaponKey: number | null = null;
   locked = false;
   enabled = false;
+  /** Mode tactile : pas de pointer lock, commandes à l'écran. */
+  touch = false;
+  /** Touches maintenues par les commandes tactiles (joystick, tir, visée). */
+  private touchHeld = 0;
   onLockChange: (locked: boolean) => void = () => undefined;
   onWeaponCycle: (dir: number) => void = () => undefined;
 
@@ -48,6 +57,7 @@ export class InputManager {
       { passive: true },
     );
     document.addEventListener('pointerlockchange', () => {
+      if (this.touch) return;
       this.locked = document.pointerLockElement === this.canvas;
       if (!this.locked) this.reset();
       this.onLockChange(this.locked);
@@ -60,6 +70,11 @@ export class InputManager {
 
   requestLock(): void {
     if (this.locked) return;
+    if (this.touch) {
+      this.locked = true;
+      this.onLockChange(true);
+      return;
+    }
     try {
       const r = this.canvas.requestPointerLock({ unadjustedMovement: true } as never) as unknown as Promise<void> | undefined;
       if (r && typeof r.catch === 'function') {
@@ -80,7 +95,57 @@ export class InputManager {
   }
 
   exitLock(): void {
+    if (this.touch) {
+      if (!this.locked) return;
+      this.locked = false;
+      this.reset();
+      // Notifié après le code appelant (comme l'événement pointerlockchange) :
+      // quitter la salle ne doit pas ouvrir le menu pause en passant.
+      queueMicrotask(() => {
+        if (!this.locked) this.onLockChange(false);
+      });
+      return;
+    }
     if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  /** Passage en mode tactile (ou retour au clavier / souris). */
+  setTouch(on: boolean): void {
+    if (on === this.touch) return;
+    const wasLocked = this.locked;
+    if (!on && wasLocked) {
+      this.locked = false;
+      this.reset();
+    }
+    this.touch = on;
+    if (on && document.pointerLockElement) document.exitPointerLock();
+    if (wasLocked && !on) this.onLockChange(false);
+  }
+
+  /** Touches maintenues par les commandes tactiles. */
+  setTouchHeld(bits: number): void {
+    this.touchHeld = bits;
+  }
+
+  /** Glissement du doigt (équivalent d'un mouvement de souris, en pixels). */
+  addLook(dx: number, dy: number): void {
+    if (!this.locked) return;
+    this.dx += dx;
+    this.dy += dy;
+  }
+
+  /** Appui bref sur un bouton tactile (comme une touche pressée puis relâchée). */
+  tap(k: 'jump' | 'reload' | 'grenade' | 'ability'): void {
+    if (!this.locked) return;
+    if (k === 'jump') this.jumpLatch = true;
+    else if (k === 'reload') this.reloadLatch = true;
+    else if (k === 'grenade') this.grenadeLatch = true;
+    else this.abilityLatch = true;
+  }
+
+  /** Choix direct d'une arme (emplacement touché). */
+  selectWeapon(i: number): void {
+    if (this.locked) this.weaponKey = i;
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
@@ -106,6 +171,7 @@ export class InputManager {
   reset(): void {
     this.keys.clear();
     this.mouseButtons = 0;
+    this.touchHeld = 0;
     this.dx = this.dy = 0;
   }
 
@@ -144,6 +210,7 @@ export class InputManager {
     if (this.reloadLatch || k.has('KeyR')) bits |= KEY.reload;
     if (this.grenadeLatch || k.has('KeyG')) bits |= KEY.grenade;
     if (this.abilityLatch || k.has('KeyE')) bits |= KEY.ability;
+    bits |= this.touchHeld;
     this.reloadLatch = false;
     this.jumpLatch = false;
     this.grenadeLatch = false;

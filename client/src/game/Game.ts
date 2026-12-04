@@ -61,6 +61,8 @@ import { buildMap, type MapVisual, type Quality } from './Maps';
 import { PhysicsWorld, createClientPhysics } from './Physics';
 import { LocalPlayer, RemotePlayer } from './Player';
 import { WeaponViewModel } from './Weapons';
+import { keyLabel } from '../ui/keys';
+import type { TouchButtons } from '../ui/TouchControls';
 
 type Mode = 'menu' | 'match';
 
@@ -158,6 +160,18 @@ export class Game {
   private hsStepT = 0;
   /** Caméra à la troisième personne (joueur déguisé). */
   private thirdPerson = false;
+  /** Spectateur (KO sans réapparition, partie à 3 ou plus) : joueur suivi. */
+  private spectating: number | null = null;
+  /** Dernier joueur qui m'a éliminé (premier joueur suivi s'il est encore en jeu). */
+  private lastKiller: number | null = null;
+  /** Touches tir/saut enfoncées à l'image précédente (front montant : joueur suivant). */
+  private specKeys = 0;
+  private specNext = false;
+  private specSwitches = 0;
+  private specYaw = 0;
+  private specFresh = true;
+  private readonly specPos = new THREE.Vector3();
+  private diedAt = 0;
   /** Cache-cache : direction du dernier indice reçu (chercheur), et fin d'affichage de la flèche. */
   /** Cache-cache : directions du dernier indice (une par joueur caché restant). */
   private lastHintDirs: number[] | null = null;
@@ -369,6 +383,17 @@ export class Game {
     this.hemi.color.set(hemi[0]);
     this.hemi.groundColor.set(hemi[1]);
     this.hemi.intensity = hemi[2];
+    // Ombres : le cadre de la lumière couvre toute l'arène (plus grande depuis l'agrandissement).
+    const [hx, hz] = this.map.halfSize;
+    const k = Math.max(1, hx / 32);
+    this.sun.position.set(-18 * k, 30 * k, 12 * k);
+    const sc = this.sun.shadow.camera;
+    sc.left = -hx - 4;
+    sc.right = hx + 4;
+    sc.top = hz + 6;
+    sc.bottom = -hz - 6;
+    sc.far = 80 * k;
+    sc.updateProjectionMatrix();
   }
 
   /** Repère de la scène de présentation (menu, fin de match) propre à l'arène. */
@@ -626,6 +651,8 @@ export class Game {
       const alive = s.me.alive;
       if (alive !== this.wasAlive) {
         this.wasAlive = alive;
+        if (!alive) this.diedAt = performance.now();
+        else this.lastKiller = null;
         this.onLocalDeathChange(!alive);
       }
     }
@@ -878,6 +905,78 @@ export class Game {
    * Joueur déguisé : caméra à la troisième personne, derrière son objet (il
    * voit son déguisement), rapprochée si un mur est dans le dos.
    */
+  /** Joueurs que le spectateur peut suivre : adversaires vivants et visibles, dans l'ordre des emplacements. */
+  private spectateCandidates(renderT: number): number[] {
+    return this.foeSlots.filter((slot) => {
+      const os = this.net.interpolatePlayer(slot, renderT);
+      return os !== null && (os.f & SNAP_FLAG.alive) !== 0 && (os.f & (SNAP_FLAG.invisible | SNAP_FLAG.hidden)) === 0;
+    });
+  }
+
+  /**
+   * Joueur KO dans une partie à 3 ou plus, sans réapparition prévue : la caméra
+   * suit un autre joueur encore en jeu (d'abord celui qui m'a éliminé), à la
+   * troisième personne. Clic ou Espace : joueur suivant. Renvoie false si la
+   * caméra de mort habituelle s'applique.
+   */
+  private updateSpectator(dt: number, renderT: number): boolean {
+    const room = this.room;
+    const live = room && (room.phase === 'playing' || room.phase === 'sudden' || room.phase === 'roundEnd');
+    if (!room || !live || this.matchSlots.length < 3 || this.respawnAt > 0) {
+      this.spectating = null;
+      this.specNext = false;
+      return false;
+    }
+    const cands = this.spectateCandidates(renderT);
+    if (cands.length === 0) {
+      this.spectating = null;
+      this.specNext = false;
+      return false;
+    }
+    let target = this.spectating;
+    if (target === null || !cands.includes(target)) {
+      target = this.lastKiller !== null && cands.includes(this.lastKiller) ? this.lastKiller : cands[0]!;
+      this.specNext = false;
+    } else if (this.specNext) {
+      target = cands[(cands.indexOf(target) + 1) % cands.length]!;
+      this.specSwitches++;
+    }
+    this.specNext = false;
+    if (target !== this.spectating) this.specFresh = true;
+    this.spectating = target;
+    const os = this.net.interpolatePlayer(target, renderT)!;
+    // Derrière le joueur suivi, un peu au-dessus, rapprochée par les murs.
+    if (this.specFresh) this.specYaw = os.yaw;
+    else {
+      let d = os.yaw - this.specYaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.specYaw += d * Math.min(1, dt * 5);
+    }
+    const pitch = -0.32;
+    const def = os.d !== undefined ? disguisesFor(this.map)[os.d] : undefined;
+    const hgt = def ? Math.max(1.2, def.height) : 1.7;
+    const feet = os.y - CENTER_TO_FEET;
+    const focus: Vec3 = [os.x, feet + Math.min(2.6, hgt * 0.9 + 0.2), os.z];
+    const dir = aimDirection(this.specYaw, pitch);
+    const back: Vec3 = [-dir[0], -dir[1], -dir[2]];
+    const want = 4.2 + (def ? Math.min(2.5, hgt * 0.6) : 0);
+    const hit = this.physics.raycast(focus, back, want + 0.3);
+    const dist = hit ? Math.max(0.5, hit.dist - 0.3) : want;
+    const goal = this.tmpV2.set(focus[0] + back[0] * dist, focus[1] + back[1] * dist, focus[2] + back[2] * dist);
+    if (this.specFresh) this.specPos.copy(goal);
+    else this.specPos.lerp(goal, Math.min(1, dt * 10));
+    // Un mur ne doit jamais se glisser entre la caméra lissée et le joueur suivi.
+    if (hit) this.specPos.copy(goal);
+    this.specFresh = false;
+    const cam = this.cam.camera;
+    this.cam.setZoom(null);
+    cam.fov += (this.cam.baseFov - cam.fov) * Math.min(1, dt * 8);
+    cam.updateProjectionMatrix();
+    cam.position.copy(this.specPos);
+    cam.lookAt(focus[0], focus[1], focus[2]);
+    return true;
+  }
+
   private updateThirdPerson(dt: number): void {
     const st = this.local.state;
     const def = this.hs && this.hs.d >= 0 ? disguisesFor(this.map)[this.hs.d] : undefined;
@@ -908,6 +1007,7 @@ export class Game {
 
   onFeed(ev: KillFeedEvent): void {
     if (this.mode !== 'match' || !this.room) return;
+    if (ev.victim === this.mySlot) this.lastKiller = ev.killer !== null && ev.killer !== ev.victim ? ev.killer : null;
     this.hud.feed(ev, this.names);
   }
 
@@ -1126,6 +1226,12 @@ export class Game {
     while (this.acc >= SIM_DT && batch.length < MAX_CATCHUP_STEPS) {
       this.acc -= SIM_DT;
       const k = controllable ? this.input.sampleKeys() : 0;
+      if (!s.alive) {
+        // Spectateur : clic ou Espace (front montant) pour suivre le joueur suivant.
+        const pressed = k & (KEY.fire | KEY.jump);
+        if (pressed & ~this.specKeys) this.specNext = true;
+        this.specKeys = pressed;
+      } else this.specKeys = 0;
       const cmd: InputCmd = { s: this.local.nextSeq(), k, y: this.cam.yaw, p: this.cam.pitch, w: this.desiredWeapon };
       if (k & KEY.fire) cmd.rt = Math.round(this.net.renderTime());
       const prevPos = this.tmpV2.set(s.x, s.y, s.z).clone();
@@ -1205,11 +1311,27 @@ export class Game {
       const aiming = st.aiming;
       this.cam.setZoom(aiming ? (this.settings.fov * w.aimFov) / 85 : null);
       this.cam.updateFirstPerson(dt, eye, speed, st.grounded);
+    } else if (this.updateSpectator(dt, renderT)) {
+      // Caméra placée derrière le joueur suivi.
     } else {
       const target = this.players[this.mySlot].avatar.root.position.clone().add(new THREE.Vector3(0, 0.8, 0));
       this.cam.updateOrbit(dt, target, 4.5, 2.2, 0.5, 70);
     }
-    this.audio.listener = { pos: { x: eye.x, y: eye.y, z: eye.z }, yaw: this.cam.yaw };
+    if (this.spectating !== null && !matchEnded) {
+      const cp = this.cam.camera.position;
+      this.audio.listener = { pos: { x: cp.x, y: cp.y, z: cp.z }, yaw: this.specYaw };
+    } else this.audio.listener = { pos: { x: eye.x, y: eye.y, z: eye.z }, yaw: this.cam.yaw };
+    if (matchEnded || alive) this.spectating = null;
+    this.hud.setSpectating(
+      this.spectating === null
+        ? null
+        : {
+            slot: this.spectating,
+            name: this.names[this.spectating] ?? '?',
+            others: this.spectateCandidates(renderT).length - 1,
+            waitRound: !!room && getMode(room.mode).kind === 'rounds',
+          },
+    );
 
     // Arme en main
     const reloadProg = st.reload > 0 ? 1 - st.reload / w.reloadTime : -1;
@@ -1258,7 +1380,48 @@ export class Game {
       ping: this.net.rtt,
       locked: this.input.locked,
       gear: this.hudGear(),
+      touch: this.input.touch ? this.touchButtons(alive, matchEnded) : null,
     });
+  }
+
+  /** Boutons tactiles utiles à l'instant (mode, rôle, état du joueur). */
+  private touchButtons(alive: boolean, matchEnded: boolean): TouchButtons {
+    const st = this.local.state;
+    const playing = !matchEnded && alive;
+    const armed = playing && st.stance !== STANCE.prone && st.stance !== STANCE.prop;
+    const hs = this.hs;
+    let ability: TouchButtons['ability'] = null;
+    let grenade: TouchButtons['grenade'] = null;
+    if (hs) {
+      // Cache-cache : le joueur caché change d'objet et lance sa flashbang.
+      if (playing && hs.sk !== this.mySlot) {
+        ability = {
+          icon: '🔄',
+          label: hs.cd > 0 ? `${Math.ceil(hs.cd)} s` : 'OBJET',
+          ready: hs.cd <= 0,
+          fill: hs.cd > 0 ? 1 - hs.cd / HIDESEEK.disguiseCooldown : 1,
+        };
+        if (hs.st === 'seek') grenade = { icon: '✨', count: null, ready: hs.fc <= 0 };
+      }
+    } else {
+      const g = this.hudGear();
+      if (g && playing) {
+        const c = getClass(g.cls);
+        const label = g.active > 0 ? `${g.active.toFixed(1)} s` : g.cooldown > 0 ? `${Math.ceil(g.cooldown)} s` : 'PRÊT';
+        const fill = g.active > 0 ? g.active / c.duration : g.cooldown > 0 ? 1 - g.cooldown / c.cooldown : 1;
+        ability = { icon: '⚡', label, ready: g.active <= 0 && g.cooldown <= 0, fill: Math.round(fill * 50) / 50 };
+        grenade = { icon: '💣', count: g.grenades, ready: g.grenades > 0 };
+      }
+    }
+    return {
+      fire: armed,
+      aim: armed,
+      reload: armed && !this.huntVisual,
+      // Mort : le bouton SAUT sert au spectateur (joueur suivant).
+      jump: playing || (!matchEnded && this.spectating !== null),
+      ability,
+      grenade,
+    };
   }
 
   private hudGear() {
@@ -1327,9 +1490,9 @@ export class Game {
         this.hud.setModeInfo(`👀 Trouvé ! • encore ${hs.hl} caché${hs.hl > 1 ? 's' : ''} • ${left} s`, 'neutral');
       } else {
         const def = hs.d >= 0 ? disguisesFor(this.map)[hs.d] : undefined;
-        const btn = hs.cd > 0 ? `E dans ${Math.ceil(hs.cd)} s` : 'E : CHANGER D’OBJET';
+        const btn = hs.cd > 0 ? `${keyLabel.swap()} dans ${Math.ceil(hs.cd)} s` : `${keyLabel.swap()} : CHANGER D’OBJET`;
         const tail = hs.st === 'hide' ? `cache-toi ! ${left} s` : `onde dans ${hint} s`;
-        const flash = hs.st === 'hide' ? '' : hs.fc > 0 ? ` • G dans ${Math.ceil(hs.fc)} s` : ' • G : FLASH';
+        const flash = hs.st === 'hide' ? '' : hs.fc > 0 ? ` • ${keyLabel.flash()} dans ${Math.ceil(hs.fc)} s` : ` • ${keyLabel.flash()} : FLASH`;
         this.hud.setModeInfo(`🫥 Tu es ${def?.name ?? 'un objet'} • ${btn}${flash} • ${tail}`, hs.st === 'hide' ? 'alert' : 'foe');
       }
       return;
@@ -1346,8 +1509,8 @@ export class Game {
       const turn = `Tour ${h.n + 1}/${h.m}`;
       if (h.st === 'result') this.hud.setModeInfo(`${turn} • on échange les rôles…`, 'neutral');
       else if (hunter && h.st === 'hide') this.hud.setModeInfo(`🎯 ${turn} • À TOI DE CHASSER • la proie se cache… ${left} s`, 'neutral');
-      else if (hunter) this.hud.setModeInfo(`🎯 ${turn} • VISE (clic droit) ET TIRE : 1 balle • ${left} s`, 'mine');
-      else this.hud.setModeInfo(`🐾 ${turn} • CACHE-TOI derrière ton muret ! (ZQSD pour ramper) • ${left} s`, 'alert');
+      else if (hunter) this.hud.setModeInfo(`🎯 ${turn} • VISE (${keyLabel.aim()}) ET TIRE : 1 balle • ${left} s`, 'mine');
+      else this.hud.setModeInfo(`🐾 ${turn} • CACHE-TOI derrière ton muret ! (${keyLabel.move()} pour ramper) • ${left} s`, 'alert');
       return;
     }
     if (mode.zone) {
@@ -1464,18 +1627,20 @@ export class Game {
         return;
       }
       if (!seeker && !alive && hs.st === 'seek') {
-        // Trouvé alors que d'autres restent cachés : on regarde la fin de la manche.
-        this.hud.setCenter('TROUVÉ !', `Encore ${hs.hl} joueur${hs.hl > 1 ? 's' : ''} caché${hs.hl > 1 ? 's' : ''}…`, false);
+        // Trouvé alors que d'autres restent cachés : on regarde la fin de la manche
+        // (en suivant un autre joueur à 3 ou plus : le message s'efface pour laisser voir).
+        if (this.spectating !== null && performance.now() - this.diedAt > 1800) this.hud.setCenter('', '', false);
+        else this.hud.setCenter('TROUVÉ !', `Encore ${hs.hl} joueur${hs.hl > 1 ? 's' : ''} caché${hs.hl > 1 ? 's' : ''}…`, false);
         return;
       }
       if (since < 2200) {
         if (hs.st === 'hide') {
           const def = hs.d >= 0 ? disguisesFor(this.map)[hs.d] : undefined;
-          this.hud.setCenter('CACHE-TOI !', `Tu es ${def?.name ?? 'un objet'} • E : changer d’objet`, since < 300);
+          this.hud.setCenter('CACHE-TOI !', `Tu es ${def?.name ?? 'un objet'} • ${keyLabel.swap()} : changer d’objet`, since < 300);
         } else if (seeker) {
           this.hud.setCenter('CHERCHE !', `Tire sur l’objet suspect (raté : −${HIDESEEK.missPenalty} PV)`, since < 300);
         } else {
-          this.hud.setCenter(hs.hl > 1 ? 'ON VOUS CHERCHE !' : 'IL TE CHERCHE !', `Une onde part toutes les ${HIDESEEK.hintEvery} s • G : flashbang (aveugle ${HIDESEEK.flashBlind} s)`, since < 300);
+          this.hud.setCenter(hs.hl > 1 ? 'ON VOUS CHERCHE !' : 'IL TE CHERCHE !', `Une onde part toutes les ${HIDESEEK.hintEvery} s • ${keyLabel.flash()} : flashbang (aveugle ${HIDESEEK.flashBlind} s)`, since < 300);
         }
         return;
       }
@@ -1525,6 +1690,10 @@ export class Game {
     }
     if (room.phase === 'sudden' && performance.now() % 2000 < 1200) {
       this.hud.setCenter('', getMode(room.mode).kind === 'rounds' ? 'MORT SUBITE' : 'PROLONGATION', false);
+      return;
+    }
+    if (!alive && this.spectating !== null && performance.now() - this.diedAt > 1800) {
+      this.hud.setCenter('', '', false);
       return;
     }
     if (!alive && room.phase !== 'roundEnd' && room.phase !== 'matchEnd') {
@@ -1717,6 +1886,9 @@ export class Game {
       flashCooldown: this.hs?.fc ?? null,
       hintArrow: this.hud.hintArrowShown,
       thirdPerson: this.thirdPerson,
+      spectating: this.spectating,
+      spectateSwitches: this.specSwitches,
+      spectateCandidates: this.mode === 'match' ? this.spectateCandidates(this.net.renderTime()) : [],
       camPos: this.cam.camera.position.toArray(),
       blindfold: this.hud.blindfolded,
       pending: this.local.pendingCount,
