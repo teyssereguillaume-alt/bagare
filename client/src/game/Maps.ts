@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BoxDef, DecalDef, MapDef, MapStyle, PropDef } from '@shared/maps/types';
+import type { DisguiseDef } from '@shared/sim/disguise';
 import {
   asphaltTexture,
   beltTexture,
@@ -434,6 +435,41 @@ export function buildMap(def: MapDef, quality: Quality): MapVisual {
       for (const d of disposables) d.dispose();
     },
   };
+}
+
+// ---------------------------------------------------------------- Cache-cache
+/**
+ * Objet d'un déguisement, dessiné avec exactement le même code que les décors
+ * de l'arène (pieds à l'origine, face avant vers +z) : le joueur caché a la
+ * même apparence que les vrais objets.
+ */
+export function buildDisguiseObject(def: DisguiseDef, style: MapStyle, quality: Quality): THREE.Group {
+  const group = new THREE.Group();
+  group.name = `disguise-${def.id}`;
+  const batch = new StaticBatcher();
+  const outline = quality === 'low' ? 0 : 0.035;
+  const animated: Animator[] = [];
+  if (def.prop) buildProp(def.prop, group, batch, animated, outline, style);
+  if (def.box) {
+    const b = def.box;
+    const [w, h, d] = b.size;
+    const mat = boxMatrix(b);
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (b.kind === 'block') batch.add(g, toon(0xffffff, { map: letterTexture(b.label ?? '?', b.color ?? 0xef476f) }), mat, outline);
+    else if (b.kind === 'console') {
+      batch.add(g, toon(0x3d4a63), mat, outline);
+      const screen = new THREE.BoxGeometry(w * 0.8, 0.05, d * 0.7);
+      batch.add(screen, toon(0x4cc9f0, { emissive: 0x2a8fb0 }), new THREE.Matrix4().makeTranslation(0, h + 0.03, 0));
+      screen.dispose();
+    } else batch.add(g, kitFor(style).crate(), mat, outline);
+    g.dispose();
+  }
+  // Fusion sans matrice fixe : l'objet se déplace avec le joueur.
+  batch.build(group, quality !== 'low');
+  group.traverse((o) => {
+    o.matrixAutoUpdate = true;
+  });
+  return group;
 }
 
 // ---------------------------------------------------------------- Éléments communs

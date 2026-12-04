@@ -3,11 +3,12 @@
 **FPS multijoueur 1 contre 1, style cartoon 3D, jouable directement dans le navigateur.**
 
 Deux joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
-base spatiale ou désert. Le premier à remporter **5 manches** gagne le match. Aucune
-installation pour les joueurs : un lien suffit.
+base spatiale ou désert, dans l'un des **7 modes de jeu** (duel en manches, match à
+mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache). Aucune installation pour
+les joueurs : un lien suffit.
 
 - Salles privées avec un **code de 6 caractères** (2 joueurs maximum)
-- **4 arènes** jouables, choisies dans le salon avant la partie
+- **4 arènes** jouables et **7 modes de jeu**, choisis dans le salon avant la partie
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
 - **Serveur autoritaire** (simulation à 60 Hz, 20 instantanés réseau/s) : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
 - Prédiction locale (déplacements **et** tirs), réconciliation et interpolation côté client : le marqueur de touche s'affiche sans attendre le réseau
@@ -73,9 +74,9 @@ Le serveur Express sert alors le jeu **et** les WebSockets sur le même port.
 1. **CRÉER UNE SALLE** : choisissez un pseudo, un code de 6 caractères s'affiche.
 2. Envoyez le code (ou le lien, bouton *COPIER LE LIEN*) à votre adversaire.
 3. Il clique sur **REJOINDRE UNE SALLE** et saisit le code (le lien pré-remplit le code).
-4. Dans le salon, l'un ou l'autre choisit l'**arène** (l'arène choisie s'affiche en
-   fond). Changer d'arène remet les deux joueurs « pas prêts », pour que personne ne
-   lance une partie sur une arène qu'il n'a pas vue.
+4. Dans le salon, l'un ou l'autre choisit le **mode de jeu** et l'**arène** (l'arène
+   choisie s'affiche en fond). Changer de mode ou d'arène remet les deux joueurs
+   « pas prêts », pour que personne ne lance une partie qu'il n'a pas vue.
 5. Les deux joueurs cliquent sur **PRÊT !** : compte à rebours de 3 secondes, puis combat.
 
 Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou saisir un code.
@@ -90,6 +91,8 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Courir | Maj (Shift) |
 | Recharger | R |
 | Changer d'arme | 1 à 5, ou molette |
+| Atout de classe | E |
+| Lancer la grenade | G |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -107,15 +110,118 @@ correspond automatiquement à WASD sur un clavier QWERTY.
 Toutes les arènes sont **symétriques** (aucun camp avantagé) et un obstacle central
 empêche de voir l'adversaire depuis la zone d'apparition.
 
+### Classes
+
+Chaque joueur choisit sa classe dans le salon (le choix est mémorisé pour les
+parties suivantes). L'atout se déclenche avec **E**. Il est prêt au début de chaque
+manche, puis se recharge après usage. Durées et recharges sont comptées par le
+serveur.
+
+| Classe | Atout | Effet | Durée | Recharge |
+|---|---|---|---|---|
+| **Discrète** | Camouflage | Invisible pour l'adversaire : il ne te voit plus et n'entend plus tes pas. Tes tirs restent audibles. | 5 s | 25 s |
+| **Support** | Radar sonore | Des flèches autour du viseur indiquent la direction des bruits de l'adversaire : pas (turquoise), tirs (orange), grenade (jaune). Fonctionne aussi contre un adversaire camouflé. | 5 s | 20 s |
+| **Action** | Blindage | Bulle dorée : seulement 25 % des dégâts subis. En mort subite, une touche ne suffit plus à te faire perdre la manche. | 3 s | 25 s |
+
+Le camouflage n'est pas un simple effet visuel. Pendant qu'il dure, le serveur
+n'envoie plus la vraie position du joueur camouflé à l'adversaire : un client modifié
+ne peut donc pas le révéler.
+
+### Grenade et trousses de soin
+
+- **Grenade** : **1 par joueur pour tout le match** (non rendue entre les manches,
+  rendue en cas de revanche). Touche **G** : elle est lancée dans la direction du
+  regard, rebondit sur les murs et le sol, puis explose après 2,2 s (jusqu'à
+  100 dégâts de zone, rayon 6 m, la moitié pour le lanceur). Le nombre de grenades se
+  règle dans `shared/constants/game.ts` (`GRENADE.perMatch`).
+- **Trousses de soin** : **4 par manche**, placées à des endroits tirés au hasard parmi
+  10 emplacements par arène (5 de chaque côté, symétriques, dont un en hauteur). Une
+  trousse rend **50 PV** (sans dépasser 100). Elle est visible de loin grâce à un
+  faisceau vert, disparaît une fois ramassée et ne réapparaît qu'à la manche
+  suivante.
+
+### Modes de jeu
+
+Le mode se choisit dans le salon (comme l'arène, il est commun aux deux joueurs). Ses
+réglages sont centralisés dans `shared/constants/modes.ts`.
+
+| Mode | Principe | Victoire | Durée |
+|---|---|---|---|
+| ⚔️ **Duel classique** | Une vie par manche | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
+| 💀 **Match à mort** | Réapparition 3 s après la mort | 10 éliminations | 5 min |
+| 👑 **Roi de la colline** | Rester **seul** dans la zone rapporte 1 point par seconde | 60 points | 5 min |
+| 🔫 **Course aux armes** | Arme imposée, qui change toutes les 2 éliminations | 10 éliminations | 5 min |
+| 🎯 **Duel de snipers** | Longue-vue pour tous, toute touche est fatale, pas de trousses | 5 manches gagnées | Manches de 60 s |
+| 🦌 **Chasse** | Tour par tour : un chasseur debout au sniper, une proie à quatre pattes derrière un muret | 100 points | Tours de 3 s + 15 s (40 tours au plus) |
+| 🙈 **Cache-cache** | L'un se déguise en objet de l'arène, l'autre le cherche et doit lui tirer dessus | 3 manches gagnées | 20 s pour se cacher + 3 min de recherche |
+
+- **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
+  éliminé réapparaît au bout de 3 s au point d'apparition le plus éloigné de
+  l'adversaire et hors de sa vue si possible, avec sa vie et ses munitions pleines.
+  Les trousses de soin réapparaissent 20 s après avoir été ramassées. La grenade
+  reste unique pour tout le match.
+- **Fin du temps** dans ces modes : le meilleur score gagne. En cas d'égalité,
+  **prolongation** de 60 s : le prochain point gagne. Toujours à égalité : le joueur
+  qui a infligé le plus de dégâts gagne ; sinon **match nul**.
+- **Roi de la colline** : la zone (anneau lumineux et colonne de lumière, repère à
+  l'écran quand elle est hors champ) se déplace toutes les 25 s entre des
+  emplacements tirés au sort et leur symétrique, pour qu'aucun camp ne soit avantagé.
+  Si les deux joueurs sont dans la zone, elle est **contestée** : personne ne marque.
+  Les éliminations ne rapportent pas de points, mais libèrent la zone.
+- **Course aux armes** : fusil d'assaut → fusil à pompe → sniper → lance-roquettes →
+  pistolet. Le changement d'arme (1 à 5, molette) est désactivé ; le HUD affiche
+  l'arme actuelle et la suivante.
+- **Duel de snipers** : à la fin du temps, le joueur avec le plus de vie gagne la
+  manche (pas de mort subite, une touche étant déjà fatale).
+- **Chasse** : les deux joueurs se font face, chacun derrière un muret en bois de
+  1,30 m, sur un terrain dédié habillé comme l'arène choisie. Le premier chasseur est
+  tiré au sort, puis les rôles s'échangent à chaque tour :
+  1. **Cache-toi (3 s)** : la proie, à quatre pattes (regard à 62 cm du sol, sans
+     arme), rampe derrière son muret ; le chasseur ne peut pas bouger.
+  2. **Vise et tire (15 s)** : le chasseur, debout avec la Longue-vue, dispose d'**une
+     seule balle** ; la proie peut encore ramper.
+  3. **Résultat (3 s)** : points affichés, puis échange des rôles.
+
+  La balle **traverse le muret** et y perce un trou (≈ 50 cm) qui reste jusqu'à la
+  fin du match : on voit alors un peu derrière, et la proie aussi peut être vue par
+  là. Points selon la partie touchée : **tête 40**, **buste 25**, **bras 15**,
+  **jambe 10** (rien si raté ou si le temps est écoulé). On s'arrête à **100 points**.
+  Pour l'équité, le second chasseur a toujours sa dernière chance : la victoire se
+  décide quand les deux joueurs ont tiré autant de fois, sauf si le premier a déjà
+  plus de 40 points d'avance (le second ne peut plus le rattraper). Pas d'atout, de
+  grenade ni de trousse dans ce mode ; après 40 tours, le meilleur score gagne
+  (égalité : match nul).
+- **Cache-cache** : se joue dans l'arène choisie. À chaque manche, l'un se cache,
+  l'autre cherche (premier chercheur tiré au sort, rôles échangés à chaque manche).
+  1. **Cachette (20 s)** : le chercheur a les **yeux bandés** (écran noir, il ne peut
+     pas bouger). Le joueur caché prend l'apparence d'un **objet de l'arène** tiré au
+     hasard (peluche, canard, tonneau, caisse, robot, fusée, banc, lampadaire, cactus,
+     crâne…), voit son objet à la troisième personne et va se cacher. Il n'a pas d'arme.
+  2. **Recherche (3 min)** : le chercheur doit trouver l'objet suspect et lui tirer
+     dessus (toutes les armes sauf le lance-roquettes, ni grenade ni trousse). Chaque
+     tir qui ne touche pas le joueur caché lui coûte **4 PV** : on ne peut pas arroser
+     tous les décors.
+  - Bouton **E** du joueur caché : nouvel objet au hasard, puis **30 s de recharge**.
+  - **Indice toutes les 20 s** : une petite onde (anneaux lumineux visibles à travers
+    les murs, avec un « bip » venant de la cachette) part du joueur caché. Les deux
+    joueurs la voient.
+  - Le chercheur gagne la manche s'il élimine le joueur caché ; le joueur caché la
+    gagne s'il tient 3 minutes, ou si le chercheur épuise sa vie en tirs ratés.
+  - Premier à **3 manches**. Comme en chasse, chacun cherche autant de fois que
+    l'autre (la victoire se décide après une paire de manches, sauf retard
+    impossible à rattraper). Après 10 manches : meilleur score, sinon match nul.
+
 ### Règles
 
 - 100 points de vie par joueur, munitions rechargées à chaque manche.
+- Les règles ci-dessous concernent le duel classique (voir les autres modes ci-dessus).
 - Manche de **90 secondes**. À la fin du temps, **mort subite** (30 s) : la prochaine
   touche gagne la manche. Si personne ne touche, le joueur avec le plus de vie gagne
   (égalité parfaite : aucun point).
 - Deux éliminations au même instant donnent une égalité (aucun point).
 - Premier à **5 manches** gagnées. Ensuite : **REVANCHE** (les deux joueurs doivent
-  accepter, même arène), **CHANGER D'ARÈNE** (retour au salon des deux joueurs) ou
+  accepter, même mode et même arène), **MODE / ARÈNE** (retour au salon des deux
+  joueurs) ou
   **QUITTER**.
 - Déconnexion : la partie se met en pause et le joueur dispose de **30 secondes** pour
   revenir (rechargement de la page compris). Au-delà, il perd par abandon.
@@ -149,6 +255,9 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm test` | Tests unitaires et d'intégration (Vitest) |
 | `npm run typecheck` | Vérification TypeScript seule |
 | `npm run test:e2e` | Test de bout en bout avec deux vrais navigateurs (voir §6) |
+| `npm run test:modes` | Modes de jeu joués dans deux vrais navigateurs (voir §6) |
+| `npm run test:hunt` | Mode Chasse joué dans deux vrais navigateurs (voir §6) |
+| `npm run test:cache` | Mode Cache-cache joué dans deux vrais navigateurs (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -178,7 +287,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**43 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**104 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -201,22 +310,94 @@ Socket.IO à un vrai serveur :
   calcule exactement les mêmes plombs que le serveur pour un tir de fusil à pompe,
   choix de l'arène (refusé pendant un match, identifiant inconnu rejeté, « prêt »
   annulé chez les deux joueurs) et retour au salon après un match pour en choisir une
-  autre.
+  autre, et choix de la classe (refusé pendant un match, valeur inconnue ignorée,
+  classe transmise à l'arène, atout et trousses présents dans les instantanés).
+- **Classes, grenade, trousses** (`tests/gameplay.test.ts`) :
+  - une seule grenade par match, rebond sur un mur au lieu de le traverser, explosion
+    à la fin de la mèche, dégâts à l'adversaire, aucun lancer pendant le gel ;
+  - Camouflage : le serveur envoie une fausse position à l'adversaire pendant 5 s ;
+  - Blindage : dégâts réduits, y compris en mort subite ;
+  - Radar : signaux pour les pas et les tirs, y compris contre un adversaire camouflé ;
+  - durées comptées par le serveur même si le client n'envoie plus rien ;
+  - trousses : tirage aléatoire et symétrique, soin plafonné à 100, disparition après
+    le ramassage ;
+  - chaque emplacement de trousse est accessible à pied (`tests/maps.test.ts`).
+- **Modes de jeu** (`tests/modes.test.ts`) : choix du mode (refusé pendant un match,
+  identifiant inconnu rejeté), réapparition et victoire à 10 éliminations,
+  prolongation, départage aux dégâts et match nul, réapparition des trousses, course
+  aux armes (changement d'arme imposé, victoire avec la 5ᵉ arme, la prédiction du
+  client ignore le changement d'arme demandé), roi de la colline (points seul dans la
+  zone, zone contestée, déplacement vers l'emplacement symétrique, victoire à 60),
+  duel de snipers (touche fatale, pas de trousses) et duel classique inchangé.
+- **Chasse** (`tests/hunt.test.ts`, 17 tests) : muret identique au trou près chez le
+  client et le serveur, maillage qui couvre exactement les cases intactes, silhouette
+  à quatre pattes (tête, buste, bras, jambes vues de face et de profil, hauteur < 1 m),
+  prédiction du client à quatre pattes, terrain dédié et barrière invisible qui
+  empêche de passer à travers le muret, déroulé d'un tour (gel du chasseur pendant
+  « cache-toi »), tir à la tête **à travers le muret** (+40, trou dans le muret,
+  échange des rôles), buste / bras / jambe / raté, proie cachée **jamais transmise**
+  au chasseur puis visible par un trou, la proie ne peut pas tirer, temps écoulé,
+  règle de victoire et dernière chance, match nul après 40 tours, pause pendant un
+  tour, aucun atout / grenade / trousse.
+- **Cache-cache** (`tests/hideseek.test.ts`, 14 tests) : catalogue de déguisements de
+  chaque arène tiré de ses propres décors (identique client / serveur), hitbox de
+  l'objet tournée avec le joueur, prédiction du client (déguisé : on bouge, on saute,
+  on ne tire pas), yeux bandés du chercheur (gelé, cachette **jamais transmise**),
+  pas de lance-roquettes ni de grenade, le joueur caché ne peut pas tirer, recherche
+  de 3 min, onde toutes les 20 s à la position du joueur caché, bouton E (nouvel
+  objet, recharge de 30 s, rien pour le chercheur), tir sur l'objet → manche gagnée
+  et rôles échangés, tir raté → −4 PV puis manche perdue à bout de vie, 3 min tenues
+  → manche gagnée par le joueur caché, règle de victoire par paires, victoire
+  anticipée, match nul après 10 manches, pause pendant la recherche.
 
 ### Test de bout en bout dans le navigateur (facultatif)
 
-Ce test pilote deux navigateurs Chromium réels : menu, création de salle, code
-invalide, 3ᵉ joueur refusé, choix de l'arène synchronisé entre les deux navigateurs
-(la partie se joue ensuite dans la ville miniature), prêt, Pointer Lock, déplacements synchronisés, tir,
-rechargement, pause, abandon, écran de victoire, puis retour au salon avec
-« CHANGER D'ARÈNE » et choix de l'arène désertique. Des captures d'écran sont
+Ce test pilote deux navigateurs Chromium réels :
+
+- menu, création de salle, code invalide, 3ᵉ joueur refusé ;
+- choix des classes (Discrète et Support) et de l'arène, synchronisés entre les deux
+  navigateurs (la partie se joue ensuite dans la ville miniature) ;
+- prêt, Pointer Lock, déplacements synchronisés, tir, rechargement ;
+- 4 trousses affichées, radar sonore (E) qui signale les pas de l'adversaire,
+  camouflage (E) : l'adversaire disparaît pendant 5 s puis réapparaît ;
+- grenade (G) visible chez l'adversaire, puis refusée au second essai ;
+- pause, abandon, écran de victoire, puis retour au salon avec
+« MODE / ARÈNE » et choix de l'arène désertique. Des captures d'écran sont
 enregistrées dans `e2e-screenshots/`.
+
+`npm run test:modes` joue de vraies parties dans deux navigateurs : match à mort
+(éliminations à la souris, écran de réapparition, retour en jeu, victoire à 10),
+course aux armes (changement d'arme refusé, nouvelle arme après 2 éliminations,
+victoire avec la 5ᵉ arme) et roi de la colline (zone affichée chez les deux joueurs,
+points marqués seul dans la zone, HUD et repère à l'écran, zone contestée). Captures
+`09` à `15` dans `e2e-screenshots/`.
+
+`npm run test:hunt` joue une partie de chasse dans deux navigateurs : choix du mode
+synchronisé, terrain de chasse chez les deux joueurs, proie à quatre pattes (caméra
+basse, pas d'arme, « CACHE-TOI »), déplacement de la proie au clavier et chasseur
+gelé, proie invisible derrière le muret, tir à la tête à travers le muret (+40, trou
+affiché chez les deux joueurs, proie visible par le trou), échange des rôles, tir
+raté, puis victoire à 100 points. Le tirage du premier chasseur est fixé et la visée
+est calculée à partir de la position de la proie sur le serveur (le test ne sait pas
+viser « à l'œil »). Captures `16` à `21`.
+
+`npm run test:cache` joue une partie de cache-cache dans deux navigateurs : choix du
+mode synchronisé, chercheur aux yeux bandés qui ne reçoit pas la cachette, joueur
+caché déguisé et vu à la troisième personne, touche E (nouvel objet, recharge
+refusée), déplacement déguisé, le chercheur voit l'objet (et pas le personnage), onde
+de l'indice chez les deux joueurs, tir raté (−4 PV), tir sur l'objet (manche gagnée,
+« Cachette trouvée »), manche 2 aux rôles échangés tenue jusqu'au bout du temps, puis
+victoire 3-0. Pour ne pas attendre 20 s et 3 min, les échéances sont avancées côté
+serveur, et les joueurs sont placés face à face pour le tir. Captures `22` à `28`.
 
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
 npm run build
 npm run test:e2e
+npm run test:modes
+npm run test:hunt
+npm run test:cache
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -316,6 +497,9 @@ duel-zone/
 │       │   ├── Physics.ts     Monde physique Rapier côté client
 │       │   ├── Maps.ts        Construction 3D des arènes selon leur style (géométrie fusionnée, ciel, décors)
 │       │   ├── Effects.ts     Particules, traînées, impacts, explosions
+│       │   ├── Gear.ts        Trousses de soin, grenades, bulle du Blindage
+│       │   ├── HuntWalls.ts   Chasse : murets destructibles (maillage reconstruit à chaque trou)
+│       │   ├── HideSeek.ts    Cache-cache : objets des joueurs déguisés, ondes des indices
 │       │   ├── Characters.ts  Personnages cartoon animés
 │       │   ├── Materials.ts   Matériaux toon, contours, textures procédurales
 │       │   ├── Audio.ts       Sons et musique synthétisés (Web Audio)
@@ -334,10 +518,10 @@ duel-zone/
 │       ├── networking/        Événements Socket.IO, sessions, boucle de ticks
 │       └── security/          Validation, limitation de débit, origines
 ├── shared/                    Code commun client + serveur
-│   ├── constants/             Règles du jeu (game.ts) et armes (weapons.ts)
+│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
 │   ├── types/protocol.ts      Protocole réseau typé
-│   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique)
-│   └── maps/                  Les 4 arènes, outils de construction (builders.ts) et registre
+│   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts)
+│   └── maps/                  Les 4 arènes, terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
 ├── tests/                     Tests Vitest + robot client
 ├── scripts/                   Build serveur, test navigateur, création du ZIP
 ├── render.yaml                Blueprint Render
@@ -405,12 +589,31 @@ duel-zone/
   15 min.
 - **Origines WebSocket** contrôlées, en-têtes HTTP de sécurité (CSP, X-Frame-Options,
   nosniff…).
+- **Classes** : l'atout, sa durée et sa recharge sont gérés par le serveur ; le
+  client n'envoie que l'appui sur E ou G. Pendant le camouflage, la vraie position
+  n'est jamais envoyée à l'adversaire.
+- **Modes de jeu** : score, réapparitions, zone, arme imposée et fin du match sont
+  décidés par le serveur. En course aux armes ou en duel de snipers, une demande de
+  changement d'arme est ignorée par la simulation, côté serveur comme côté client.
+- **Chasse** : tours, tir, trous et points sont calculés par le serveur (avec
+  compensation de latence). Tant que la proie est cachée derrière le muret, le serveur
+  n'envoie pas sa vraie position au chasseur (seulement la dernière position où il
+  pouvait la voir) : un client modifié ne peut pas voir à travers le muret. La
+  visibilité est testée sur des points de la silhouette, contre la grille du muret et
+  le décor.
+- **Cache-cache** : rôles, déguisement, recharge du bouton E, indices, tirs (avec la
+  hitbox de l'objet et la compensation de latence) et pénalités sont gérés par le
+  serveur. Pendant les 20 s de cachette, la position du joueur caché n'est pas
+  envoyée au chercheur (un client modifié ne peut pas enlever le bandeau pour
+  regarder où il va), et le chercheur ne reçoit le déguisement que lorsqu'il doit le
+  dessiner.
 - **Aucun secret** dans le code : tout passe par des variables d'environnement.
 
 ## 12. Ajouter une carte ou une arme
 
 **Carte** : créez `shared/maps/maCarte.ts` qui exporte un `MapDef` (blocs, rampes,
-décor, marquages au sol, paires d'apparition, thème de couleurs, `style` et point de
+décor, marquages au sol, paires d'apparition, emplacements de trousses de soin
+`medkitSpots` pour une moitié de la carte, thème de couleurs, `style` et point de
 vue du menu `showcase`), puis ajoutez-le à `MAP_LIST` dans `shared/maps/index.ts`.
 Elle apparaît alors automatiquement dans le salon. Le serveur (collisions) et le
 client (rendu) utilisent la même définition.
@@ -431,9 +634,19 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
 
 ## 13. Limites connues
 
-- L'arène se choisit dans le salon : elle ne change pas pendant un match. Après le
-  match, **REVANCHE** rejoue la même arène et **CHANGER D'ARÈNE** ramène les deux
-  joueurs au salon.
+- Le mode et l'arène se choisissent dans le salon : ils ne changent pas pendant un
+  match. Après le match, **REVANCHE** rejoue le même mode dans la même arène et
+  **MODE / ARÈNE** ramène les deux joueurs au salon.
+- Les modes à réapparition n'ont pas de protection d'apparition : le point
+  d'apparition le plus éloigné et hors de vue de l'adversaire est choisi à la place.
+- Chasse : la balle traverse le muret mais pas le reste du décor ; un trou se voit mal
+  à 20 m sans viser (clic droit pour la lunette). L'équilibre des points et des durées
+  n'a été testé que par des robots, pas par de vrais joueurs.
+- Cache-cache : le joueur déguisé garde la capsule de collision d'un personnage (il
+  ne passe pas sous une table même déguisé en canard) ; l'objet tourne avec son
+  regard ; ses pas restent audibles. Les grands décors (arbres, fusées) sont réduits
+  pour tenir dans 2 m de large et 4,6 m de haut. L'équilibre (20 s, 3 min, 4 PV par
+  tir raté, onde toutes les 20 s) n'a été testé que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

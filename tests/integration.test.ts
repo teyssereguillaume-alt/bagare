@@ -3,7 +3,9 @@
  * plus) clients connectés simultanément.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CENTER_TO_FEET, ROUNDS_TO_WIN } from '@shared/constants/game';
+import { CENTER_TO_FEET } from '@shared/constants/game';
+import { getMode } from '@shared/constants/modes';
+const ROUNDS_TO_WIN = getMode('classic').target;
 import { WEAPONS, effectiveSpread } from '@shared/constants/weapons';
 import { MAPS } from '@shared/maps';
 import { rayPlayer, type Vec3 } from '@shared/sim/hitbox';
@@ -322,6 +324,43 @@ describe('prédiction des tirs', () => {
   }, 30_000);
 });
 
+describe('choix de la classe', () => {
+  it('change la classe dans le salon uniquement, et la transmet à la simulation', async () => {
+    const a = await bot();
+    const b = await bot();
+    const created = await a.create('Furtif');
+    if (!created.ok) throw new Error('création');
+    const code = created.state.code;
+    await b.join(code, 'Toubib');
+    expect(a.state?.players[0]?.cls).toBe('action');
+    a.socket.emit('room:class', { cls: 'stealth' });
+    b.socket.emit('room:class', { cls: 'support' });
+    await waitFor(() => a.state?.players[0]?.cls === 'stealth' && a.state.players[1]?.cls === 'support', 2000, 'classes');
+    // Valeurs invalides ignorées
+    a.socket.emit('room:class', { cls: 'ninja' } as never);
+    a.socket.emit('room:class', null as never);
+    await sleep(150);
+    expect(b.state?.players[0]?.cls).toBe('stealth');
+    a.setReady(true);
+    b.setReady(true);
+    await waitFor(() => a.state?.phase === 'countdown', 3000, 'compte à rebours');
+    const arena = roomOf(code).debugArena;
+    expect(arena.players[0].cls).toBe('stealth');
+    expect(arena.players[1].cls).toBe('support');
+    // Plus de changement pendant le match
+    a.socket.emit('room:class', { cls: 'action' });
+    await sleep(150);
+    expect(arena.players[0].cls).toBe('stealth');
+    expect(a.state?.players[0]?.cls).toBe('stealth');
+    // L'instantané transmet l'atout et les grenades au joueur concerné uniquement
+    await waitFor(() => a.lastSnap?.gear?.c === 0 && b.lastSnap?.gear?.c === 1, 2000, 'équipement');
+    expect(a.lastSnap?.gear?.g).toBe(1);
+    expect(a.lastSnap?.mk.length).toBe(4);
+    a.close();
+    b.close();
+  }, 30_000);
+});
+
 describe("choix de l'arène", () => {
   it('change la carte dans le salon, refuse les cartes inconnues et pendant un match', async () => {
     const a = await bot();
@@ -370,7 +409,7 @@ describe("choix de l'arène", () => {
     await sleep(200);
     expect(a.state?.phase).not.toBe('lobby');
 
-    // Fin de match (forcée) : « CHANGER D'ARÈNE » ramène les deux joueurs au salon.
+    // Fin de match (forcée) : « MODE / ARÈNE » ramène les deux joueurs au salon.
     (roomOf(code) as unknown as { endMatch(w: number, r: string, t: number): void }).endMatch(0, 'score', Date.now());
     await waitFor(() => a.state?.phase === 'matchEnd' && b.state?.phase === 'matchEnd', 2000, 'fin de match');
     b.socket.emit('room:lobby');

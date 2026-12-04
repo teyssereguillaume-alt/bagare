@@ -253,6 +253,82 @@ export class AudioEngine {
     this.tone(out, t, 0.2, 'square', 60, 30, 0.3);
   }
 
+  // ------------------------------------------------------------ Grenades, atouts, soins
+  /** Lancer de grenade (sifflement + « clic » de la goupille). */
+  grenadeThrow(pos: Vec3 | null): void {
+    const out = this.spatial(pos, pos ? 0.9 : 0.6);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.05, 'square', 2400, 2000, 0.15);
+    this.noise(out, t + 0.04, 0.25, 0.5, 'bandpass', 900, 1.5, 2500);
+  }
+
+  /** Activation (ou fin) d'un atout. */
+  ability(cls: 'stealth' | 'support' | 'action', on: boolean, pos: Vec3 | null): void {
+    const out = this.spatial(pos, pos ? 1 : 0.7);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    if (!on) {
+      this.tone(out, t, 0.25, 'sine', 700, 300, 0.25);
+      return;
+    }
+    if (cls === 'stealth') {
+      this.noise(out, t, 0.5, 0.6, 'bandpass', 4000, 1, 400);
+      this.tone(out, t, 0.45, 'sine', 900, 180, 0.3);
+    } else if (cls === 'support') {
+      this.tone(out, t, 0.12, 'sine', 1200, 1200, 0.3);
+      this.tone(out, t + 0.15, 0.3, 'sine', 1600, 1600, 0.25);
+    } else {
+      this.tone(out, t, 0.4, 'sawtooth', 110, 220, 0.35);
+      this.noise(out, t, 0.3, 0.5, 'lowpass', 900);
+      this.tone(out, t + 0.05, 0.35, 'square', 440, 660, 0.15);
+    }
+  }
+
+  /** Cache-cache : changement de déguisement (« pouf »). */
+  disguise(pos: Vec3 | null): void {
+    const out = this.spatial(pos, pos ? 0.9 : 0.6);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, 0.35, 0.6, 'bandpass', 2500, 1.2, 300);
+    this.tone(out, t + 0.02, 0.25, 'sine', 300, 900, 0.25);
+  }
+
+  /** Cache-cache : onde de l'indice (sonar), entendue depuis la cachette. */
+  hintWave(pos: Vec3 | null): void {
+    const out = this.spatial(pos, 1.2);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.5, 'sine', 1400, 700, 0.4, 0.01);
+    this.tone(out, t + 0.35, 0.5, 'sine', 1400, 700, 0.25, 0.01);
+  }
+
+  /** Signal du radar sonore. */
+  radarPing(): void {
+    const out = this.spatial(null, 0.35);
+    if (!out) return;
+    this.tone(out, this.ctx!.currentTime, 0.12, 'sine', 1800, 1500, 0.25);
+  }
+
+  /** Tir encaissé par le Blindage (impact métallique). */
+  armorHit(pos: Vec3 | null): void {
+    const out = this.spatial(pos, 0.8);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.18, 'triangle', 1800, 1200, 0.35);
+    this.noise(out, t, 0.08, 0.4, 'highpass', 5000);
+  }
+
+  /** Ramassage d'une trousse de soin. */
+  pickup(pos: Vec3 | null): void {
+    const out = this.spatial(pos, pos ? 0.8 : 0.7);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.12, 'triangle', 660, 660, 0.3);
+    this.tone(out, t + 0.1, 0.12, 'triangle', 880, 880, 0.3);
+    this.tone(out, t + 0.2, 0.25, 'triangle', 1320, 1320, 0.3);
+  }
+
   // ------------------------------------------------------------ Interface
   click(): void {
     const out = this.spatial(null, 0.4);

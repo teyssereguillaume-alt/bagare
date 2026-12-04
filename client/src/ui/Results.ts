@@ -2,7 +2,8 @@
  * Résultats : bandeau de fin de manche, écrans de victoire / défaite avec
  * statistiques et bouton REVANCHE.
  */
-import type { RoomStateDTO, RoundEndReason } from '@shared/types/protocol';
+import { getMode } from '@shared/constants/modes';
+import type { MatchEndReason, RoomStateDTO, RoundEndReason } from '@shared/types/protocol';
 import { h } from './dom';
 
 export interface MatchStats {
@@ -24,6 +25,15 @@ const REASONS: Record<RoundEndReason, string> = {
   suddenDeath: 'Mort subite',
   draw: 'Égalité : aucun point attribué',
   forfeit: 'Abandon',
+  found: 'Cachette trouvée',
+  escaped: 'Introuvable pendant 3 minutes',
+  exhausted: 'Le chercheur a épuisé sa vie en tirs ratés',
+};
+
+const MATCH_REASONS: Partial<Record<MatchEndReason, [string, string]>> = {
+  timeout: ['Meilleur score à la fin du temps', 'Score inférieur à la fin du temps'],
+  damage: ['Égalité au score : départagé aux dégâts infligés', 'Égalité au score : départagé aux dégâts infligés'],
+  forfeit: ['Victoire par abandon de l’adversaire', 'Défaite par abandon'],
 };
 
 export interface ResultsActions {
@@ -78,6 +88,9 @@ export class Results {
 
   showMatch(s: RoomStateDTO, stats: MatchStats): void {
     const won = s.matchWinner === s.you;
+    const draw = s.matchWinner === -1;
+    const mode = getMode(s.mode);
+    const reason = s.matchEndReason ? MATCH_REASONS[s.matchEndReason] : undefined;
     const acc = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
     const stat = (v: string | number, label: string) => h('div', { class: 'stat' }, h('b', {}, String(v)), h('span', {}, label));
     const quit = h('button', { class: 'btn ghost' }, 'QUITTER');
@@ -85,21 +98,30 @@ export class Results {
       this.actions.click();
       this.actions.quit();
     });
-    const change = h('button', { class: 'btn yellow' }, 'CHANGER D’ARÈNE');
+    const change = h('button', { class: 'btn yellow' }, 'MODE / ARÈNE');
     change.addEventListener('click', () => {
       this.actions.click();
       this.actions.changeMap();
     });
-    this.screen.className = `results ${won ? 'win' : 'lose'}`;
+    this.screen.className = `results ${won ? 'win' : draw ? 'draw' : 'lose'}`;
     this.screen.replaceChildren(
-      h('div', { class: 'verdict' }, won ? 'VICTOIRE !' : 'DÉFAITE…'),
+      h('div', { class: 'verdict' }, won ? 'VICTOIRE !' : draw ? 'MATCH NUL' : 'DÉFAITE…'),
+      h('div', { class: 'mode-tag' }, `${mode.name} • ${mode.scoreUnit}`),
       h('div', { class: 'final-score' }, `${this.names[0]}  ${s.scores[0]} – ${s.scores[1]}  ${this.names[1]}`),
-      s.matchEndReason === 'forfeit' ? h('div', { class: 'tagline' }, won ? 'Victoire par abandon de l’adversaire' : 'Défaite par abandon') : '',
+      draw
+        ? h('div', { class: 'tagline' }, mode.hunt ? 'Égalité au nombre maximal de tours' : mode.hideSeek ? 'Égalité après la dernière manche' : 'Égalité parfaite, même aux dégâts infligés')
+        : mode.hideSeek && s.matchEndReason === 'timeout'
+          ? h('div', { class: 'tagline' }, won ? 'Plus de manches gagnées après la dernière manche' : 'Moins de manches gagnées après la dernière manche')
+        : mode.hunt && s.matchEndReason === 'timeout'
+          ? h('div', { class: 'tagline' }, won ? 'Meilleur score après le dernier tour' : 'Score inférieur après le dernier tour')
+          : reason
+          ? h('div', { class: 'tagline' }, won ? reason[0] : reason[1])
+          : '',
       h(
         'div',
         { class: 'stats' },
-        stat(stats.kills, 'Éliminations'),
-        stat(stats.damage, 'Dégâts infligés'),
+        mode.hunt ? stat(stats.hits, 'Proies touchées') : mode.hideSeek ? stat(stats.kills, 'Cachettes trouvées') : stat(stats.kills, 'Éliminations'),
+        mode.hunt ? stat(stats.damage, 'Points de chasse') : stat(stats.damage, 'Dégâts infligés'),
         stat(`${acc} %`, 'Précision'),
         stat(stats.headshots, 'Tirs en tête'),
       ),

@@ -3,6 +3,8 @@
  * Le jeton de session est fourni par le serveur et conservé dans
  * sessionStorage pour permettre la reconnexion (rechargement de la page).
  */
+import type { ClassId } from '@shared/constants/classes';
+import type { ModeId } from '@shared/constants/modes';
 import { io, type Socket } from 'socket.io-client';
 import type { AckResult, ClientToServerEvents, InputCmd, RoomStateDTO, ServerToClientEvents } from '@shared/types/protocol';
 
@@ -97,6 +99,14 @@ export class SocketClient {
   /** Choisit l'arène (uniquement dans le salon ; remet les deux joueurs « pas prêts »). */
   setMap(mapId: string): void {
     this.socket.emit('room:map', { mapId });
+  }
+
+  setClass(cls: ClassId): void {
+    this.socket.emit('room:class', { cls });
+  }
+
+  setMode(mode: ModeId): void {
+    this.socket.emit('room:mode', { mode });
   }
 
   /** Après un match : retour au salon pour changer d'arène. */

@@ -1,4 +1,5 @@
-import { INPUT_BURST, MAX_HEALTH, MAX_INPUT_QUEUE, SIM_RATE } from '@shared/constants/game';
+import { DEFAULT_CLASS, type ClassId } from '@shared/constants/classes';
+import { GRENADE, INPUT_BURST, MAX_HEALTH, MAX_INPUT_QUEUE, SIM_RATE } from '@shared/constants/game';
 import { createSimState, type SimState } from '@shared/sim/state';
 import type { InputCmd, PlayerSlot } from '@shared/types/protocol';
 
@@ -15,6 +16,21 @@ export class ServerPlayer {
   private budget = INPUT_BURST;
   /** Entrées rejetées (statistiques / détection d'abus). */
   dropped = 0;
+  /** Classe choisie dans le salon. */
+  cls: ClassId = DEFAULT_CLASS;
+  /** Atout actif : temps restant (s), décompté par le serveur. */
+  abilityT = 0;
+  /** Recharge de l'atout (s). */
+  abilityCd = 0;
+  grenades: number = GRENADE.perMatch;
+  /** Touches de l'entrée précédente (détection des appuis). */
+  prevKeys = 0;
+  /** Position montrée à l'adversaire pendant le Camouflage (dernière position visible). */
+  ghost: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
+  /** Distance au sol accumulée pour les bruits de pas du radar. */
+  radarStep = 0;
+  /** Chasse : dernière position montrée à l'adversaire quand la proie était visible. */
+  huntSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
 
   constructor(readonly slot: PlayerSlot) {
     this.sim = createSimState(0, 1, 0, 0);

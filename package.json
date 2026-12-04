@@ -19,6 +19,9 @@
     "test": "vitest run",
     "test:e2e": "node scripts/e2e-browser.mjs",
     "test:latence": "tsx --tsconfig tests/tsconfig.json scripts/e2e-latency.ts",
+    "test:modes": "tsx --tsconfig tests/tsconfig.json scripts/e2e-modes.ts",
+    "test:hunt": "tsx --tsconfig tests/tsconfig.json scripts/e2e-hunt.ts",
+    "test:cache": "tsx --tsconfig tests/tsconfig.json scripts/e2e-hideseek.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

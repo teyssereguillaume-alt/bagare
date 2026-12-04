@@ -108,6 +108,15 @@ try {
   await A.page.screenshot({ path: `${shots}/02-lobby.png` });
   check('Le second joueur rejoint le salon', true);
 
+  // ---- Choix des classes : A Discrète, B Support
+  await A.page.locator('.class-card', { hasText: 'Discrète' }).click();
+  await B.page.locator('.class-card', { hasText: 'Support' }).click();
+  await until(A.page, () => { const r = window.__duelzone.room(); return r?.players[0]?.cls === 'stealth' && r?.players[1]?.cls === 'support'; }, 5000, 'classes');
+  const selClassA = await A.page.locator('.class-card.selected').textContent();
+  const badgesB = await B.page.locator('.lobby .badge.cls').allTextContents();
+  check('Choix de la classe synchronisé dans le salon', (selClassA ?? '').includes('Discrète') && badgesB.join('|').includes('DISCRÈTE') && badgesB.join('|').includes('SUPPORT'), badgesB.join(' / '));
+  await A.page.screenshot({ path: `${shots}/02a-lobby-classes.png` });
+
   // ---- Troisième joueur refusé
   const C = await mk('C');
   await C.page.goto(`${base}/?salle=${code}`);
@@ -186,6 +195,46 @@ try {
   const a4 = await until(A.page, () => { const i = window.__duelzone.info(); return i.mag[0] === 12 ? i : null; }, 8000, 'fin du rechargement').catch(() => null);
   check('Rechargement (touche R, chargeur et réserve validés par le serveur)', !!started && !!a4 && a4.reserve[0] === 47, a4 ? `12 / ${a4.reserve[0]}` : 'non terminé');
 
+  // ---- Trousses de soin : 4 par manche, affichées chez les deux joueurs
+  const mkA = await A.page.evaluate(() => window.__duelzone.info().medkits);
+  const mkB = await B.page.evaluate(() => window.__duelzone.info().medkits);
+  check('4 trousses de soin affichées sur la carte', mkA === 4 && mkB === 4, `A=${mkA} B=${mkB}`);
+
+  // ---- Atout Support (B) : radar sonore sur les pas de A
+  await B.page.keyboard.press('KeyE');
+  const radarOn = await until(B.page, () => (window.__duelzone.info().gear?.a ?? 0) > 0, 3000, 'radar actif').catch(() => false);
+  await A.page.keyboard.down('KeyW');
+  await sleep(1200);
+  await A.page.keyboard.up('KeyW');
+  const pingsB = await until(B.page, () => { const n = window.__duelzone.info().pings; return n > 0 ? n : null; }, 3000, 'signal radar').catch(() => 0);
+  await B.page.screenshot({ path: `${shots}/04a-radar-B.png` });
+  check('Atout Support : radar actif (E) et direction des pas de l’adversaire signalée', !!radarOn && pingsB > 0, `${pingsB} signal(aux)`);
+
+  // ---- Atout Discrète (A) : invisible pour B pendant 5 s
+  await A.page.keyboard.press('KeyE');
+  const hidden = await until(B.page, () => { const i = window.__duelzone.info(); return (i.otherFlags & 64) !== 0 && i.otherVisible === false; }, 3000, 'A invisible').catch(() => false);
+  const t0 = Date.now();
+  await A.page.screenshot({ path: `${shots}/04b-camouflage-A.png` });
+  await B.page.screenshot({ path: `${shots}/04c-camouflage-vu-par-B.png` });
+  check('Atout Discrète : A devient invisible chez B', !!hidden);
+  const back = await until(B.page, () => window.__duelzone.info().otherVisible === true, 9000, 'A visible').catch(() => false);
+  const dur = (Date.now() - t0) / 1000;
+  check('Le camouflage se termine après ~5 s', !!back && dur > 3.5 && dur < 8, `${dur.toFixed(1)} s`);
+  const cdA = await A.page.evaluate(() => window.__duelzone.info().gear?.cd ?? 0);
+  check('Recharge de l’atout après utilisation', cdA > 15, `${cdA.toFixed(1)} s`);
+
+  // ---- Grenade (1 par match)
+  await A.page.keyboard.press('KeyG');
+  const chip = await A.page.locator('.gr-count').textContent();
+  const flying = await until(B.page, () => window.__duelzone.info().grenadesInFlight > 0, 3000, 'grenade vue par B').catch(() => false);
+  await A.page.screenshot({ path: `${shots}/04d-grenade.png` });
+  const gLeft = await until(A.page, () => { const g = window.__duelzone.info().gear; return g && g.g === 0 ? 'ok' : null; }, 3000, 'grenade décomptée').catch(() => null);
+  await A.page.keyboard.press('KeyG');
+  await sleep(500);
+  const gAfter = await A.page.evaluate(() => window.__duelzone.info().gear?.g);
+  check('Grenade lancée (G), visible chez l’adversaire, plus aucune ensuite', chip === '×0' && !!flying && gLeft === 'ok' && gAfter === 0, `HUD ${chip}, restantes ${gAfter}`);
+  await until(B.page, () => window.__duelzone.info().grenadesInFlight === 0, 5000, 'explosion').catch(() => null);
+
   // Rapproche B de A pour une capture en jeu
   await B.page.keyboard.down('KeyW');
   await sleep(900);
@@ -214,13 +263,13 @@ try {
   check('Le joueur qui quitte revient au menu principal', true);
 
   // ---- Après le match : retour au salon pour choisir une autre arène
-  await A.page.getByRole('button', { name: 'CHANGER D’ARÈNE' }).click();
+  await A.page.getByRole('button', { name: 'MODE / ARÈNE' }).click();
   await A.page.waitForSelector('.lobby .map-card.selected', { timeout: 5000 });
   await A.page.locator('.map-card', { hasText: 'Arène désertique' }).click();
   await until(A.page, () => window.__duelzone.info()?.map === 'desert-arena' && window.__duelzone.room()?.phase === 'lobby', 20000, 'désert');
   await sleep(800);
   await A.page.screenshot({ path: `${shots}/08-retour-salon.png` });
-  check("« CHANGER D'ARÈNE » ramène au salon et permet de choisir une autre arène", true);
+  check("« MODE / ARÈNE » ramène au salon et permet de choisir une autre arène", true);
 
   const errors = [...A.errors, ...B.errors].filter((e) => !e.includes('deprecated parameters'));
   check('Aucune erreur JavaScript dans les navigateurs', errors.length === 0, errors.slice(0, 3).join(' | '));

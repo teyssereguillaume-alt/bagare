@@ -145,6 +145,8 @@ export const TOY_FACTORY: MapDef = {
   boxes,
   props,
   spawns,
+  // Trousses de soin (moitié ouest ; symétriques ajoutées automatiquement)
+  medkitSpots: [[-14.5, 0, 0.5], [-27.5, 0, -20.5], [-3, 0, -20.5], [-2.5, 0, 21], [-12, 3.6, -17.5]],
   theme: {
     sky: 0x8fd3ff,
     fog: 0xbfe3ff,

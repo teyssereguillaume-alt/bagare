@@ -117,6 +117,8 @@ export const MINI_CITY: MapDef = {
   boxes,
   props,
   spawns,
+  // Trousses de soin (moitié ouest ; symétriques ajoutées automatiquement)
+  medkitSpots: [[-6.5, 0, 10.5], [-28.5, 0, -21], [-2.5, 0, -17], [-18, 0, -5], [-8, 4.2, 2]],
   theme: {
     sky: 0x9ad7ff,
     fog: 0xcfeaff,

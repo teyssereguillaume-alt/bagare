@@ -9,6 +9,7 @@ import {
   GROUP_PLAYER_BODY,
   GROUP_QUERY_MOVE,
   GROUP_QUERY_RAY,
+  GROUP_MOVE_ONLY,
   GROUP_WORLD,
   MAX_SLOPE_DEG,
   PLAYER_HALF_HEIGHT,
@@ -43,7 +44,7 @@ export class PhysicsWorld {
     for (const b of map.boxes) {
       const desc = RAPIER.ColliderDesc.cuboid(b.size[0] / 2, b.size[1] / 2, b.size[2] / 2)
         .setTranslation(b.pos[0], b.pos[1], b.pos[2])
-        .setCollisionGroups(GROUP_WORLD)
+        .setCollisionGroups(b.kind === 'barrier' ? GROUP_MOVE_ONLY : GROUP_WORLD)
         .setFriction(0);
       if (b.rot) {
         const h = b.rot.angle / 2;

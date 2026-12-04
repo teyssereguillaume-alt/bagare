@@ -1,0 +1,194 @@
+import { HIDESEEK } from './hideseek';
+import { HUNT } from './hunt';
+
+/**
+ * Modes de jeu. Le mode est choisi dans le salon ; le serveur applique ses
+ * règles (manches ou réapparitions, score, arme imposée, zone…).
+ */
+
+export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek';
+
+export interface ModeConfig {
+  id: ModeId;
+  name: string;
+  /** Résumé d'une ligne (salon). */
+  description: string;
+  /**
+   * `rounds` : manches, pas de réapparition (une élimination termine la manche).
+   * `continuous` : une seule longue manche, réapparition après la mort.
+   * `turns` : tour par tour (Chasse), sans dégâts ni élimination.
+   */
+  kind: 'rounds' | 'continuous' | 'turns';
+  /** Score à atteindre (manches, éliminations ou points). */
+  target: number;
+  /** Ce que compte le score (affichage). */
+  scoreUnit: 'manches' | 'éliminations' | 'points';
+  /** Durée d'une manche (modes à manches) ou du match (modes continus), en secondes. */
+  duration: number;
+  /**
+   * Prolongation à la fin du temps, en secondes (0 : aucune).
+   * Modes à manches : mort subite (toute touche est fatale).
+   * Modes continus en cas d'égalité : le prochain point gagne.
+   */
+  overtime: number;
+  /** Délai de réapparition (modes continus), en secondes. */
+  respawn: number;
+  /** Arme imposée à tous (index dans WEAPONS), -1 : libre. */
+  lockedWeapon: number;
+  /** Course aux armes : ordre des armes et éliminations nécessaires par arme. */
+  weaponOrder: readonly number[];
+  killsPerWeapon: number;
+  /** Toute touche est fatale pendant toute la manche. */
+  oneHitKill: boolean;
+  /** Trousses de soin présentes. */
+  medkits: boolean;
+  /** Réapparition d'une trousse ramassée (s), 0 : jamais dans la manche. */
+  medkitRespawn: number;
+  /** Roi de la colline. */
+  zone: boolean;
+  /** Chasse : terrain à murets destructibles, tours chasseur / proie (constants/hunt.ts). */
+  hunt: boolean;
+  /** Cache-cache : un joueur déguisé en objet, l'autre le cherche (constants/hideseek.ts). */
+  hideSeek: boolean;
+}
+
+/** Roi de la colline : zone de contrôle. */
+export const ZONE = {
+  /** Rayon horizontal de la zone (m). */
+  radius: 3.5,
+  /** Écart vertical maximal entre les pieds et le sol de la zone (m). */
+  height: 2.5,
+  /** La zone change d'emplacement toutes les … secondes. */
+  moveEvery: 25,
+  /** Points gagnés par seconde passée seul dans la zone. */
+  pointsPerSecond: 1,
+} as const;
+
+const BASE = {
+  overtime: 0,
+  respawn: 3,
+  lockedWeapon: -1,
+  weaponOrder: [] as readonly number[],
+  killsPerWeapon: 0,
+  oneHitKill: false,
+  medkits: true,
+  medkitRespawn: 0,
+  zone: false,
+  hunt: false,
+  hideSeek: false,
+};
+
+export const MODES: readonly ModeConfig[] = [
+  {
+    ...BASE,
+    id: 'classic',
+    name: 'Duel classique',
+    description: 'Une vie par manche. Premier à 5 manches gagnées, mort subite à la fin du temps.',
+    kind: 'rounds',
+    target: 5,
+    scoreUnit: 'manches',
+    duration: 90,
+    overtime: 30,
+  },
+  {
+    ...BASE,
+    id: 'deathmatch',
+    name: 'Match à mort',
+    description: 'Réapparition en 3 s. Premier à 10 éliminations (5 min). Les trousses réapparaissent.',
+    kind: 'continuous',
+    target: 10,
+    scoreUnit: 'éliminations',
+    duration: 300,
+    overtime: 60,
+    medkitRespawn: 20,
+  },
+  {
+    ...BASE,
+    id: 'koth',
+    name: 'Roi de la colline',
+    description: 'Reste seul dans la zone pour marquer 1 point par seconde. Elle se déplace toutes les 25 s. Premier à 60.',
+    kind: 'continuous',
+    target: 60,
+    scoreUnit: 'points',
+    duration: 300,
+    overtime: 60,
+    medkitRespawn: 20,
+    zone: true,
+  },
+  {
+    ...BASE,
+    id: 'gungame',
+    name: 'Course aux armes',
+    description: 'Arme imposée, qui change toutes les 2 éliminations : fusil, pompe, sniper, roquettes, pistolet.',
+    kind: 'continuous',
+    target: 10,
+    scoreUnit: 'éliminations',
+    duration: 300,
+    overtime: 60,
+    weaponOrder: [1, 2, 3, 4, 0],
+    killsPerWeapon: 2,
+    medkitRespawn: 20,
+  },
+  {
+    ...BASE,
+    id: 'snipers',
+    name: 'Duel de snipers',
+    description: 'Longue-vue pour tous, toute touche est fatale. Premier à 5 manches de 60 s. Pas de trousses.',
+    kind: 'rounds',
+    target: 5,
+    scoreUnit: 'manches',
+    duration: 60,
+    lockedWeapon: 3,
+    oneHitKill: true,
+    medkits: false,
+  },
+  {
+    ...BASE,
+    id: 'hunt',
+    name: 'Chasse',
+    description:
+      `Tour par tour, chacun derrière son muret : l’un vise au sniper, l’autre se cache à quatre pattes. Les balles traversent et trouent le muret. Tête ${HUNT.points.head}, torse ${HUNT.points.torso}, bras ${HUNT.points.arm}, jambe ${HUNT.points.leg} : premier à 100 points.`,
+    kind: 'turns',
+    target: 100,
+    scoreUnit: 'points',
+    duration: HUNT.aimTime,
+    lockedWeapon: 3,
+    medkits: false,
+    hunt: true,
+  },
+  {
+    ...BASE,
+    id: 'hideseek',
+    name: 'Cache-cache',
+    description: `L’un se déguise en objet de l’arène (E : nouveau déguisement toutes les ${HIDESEEK.disguiseCooldown} s), l’autre a ${HIDESEEK.seekTime / 60} min pour le trouver et lui tirer dessus. Une onde trahit la cachette toutes les ${HIDESEEK.hintEvery} s. Rôles échangés à chaque manche, premier à ${HIDESEEK.target}.`,
+    kind: 'rounds',
+    target: HIDESEEK.target,
+    scoreUnit: 'manches',
+    duration: HIDESEEK.seekTime,
+    medkits: false,
+    hideSeek: true,
+  },
+];
+
+export const DEFAULT_MODE: ModeId = 'classic';
+
+export function isModeId(v: unknown): v is ModeId {
+  return typeof v === 'string' && MODES.some((m) => m.id === v);
+}
+
+export function getMode(id: ModeId): ModeConfig {
+  return MODES.find((m) => m.id === id) ?? MODES[0]!;
+}
+
+/** Course aux armes : arme correspondant à un nombre d'éliminations. */
+export function gunGameWeapon(mode: ModeConfig, kills: number): number {
+  if (mode.weaponOrder.length === 0) return -1;
+  const level = Math.min(mode.weaponOrder.length - 1, Math.floor(kills / Math.max(1, mode.killsPerWeapon)));
+  return mode.weaponOrder[level]!;
+}
+
+/** Arme imposée au départ d'un match (-1 : libre). */
+export function startWeapon(mode: ModeConfig): number {
+  if (mode.weaponOrder.length > 0) return mode.weaponOrder[0]!;
+  return mode.lockedWeapon;
+}

@@ -2,7 +2,9 @@
  * Interface de combat : vie, munitions, arme, rechargement, viseur, scores,
  * chronomètre, manche, notifications, connexion de l'adversaire.
  */
-import { MAX_HEALTH } from '@shared/constants/game';
+import { getClass, type ClassId } from '@shared/constants/classes';
+import { GRENADE, MAX_HEALTH } from '@shared/constants/game';
+import { getMode } from '@shared/constants/modes';
 import { WEAPONS } from '@shared/constants/weapons';
 import type { KillFeedEvent, PlayerSlot, RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
@@ -21,7 +23,20 @@ export interface HudFrame {
   fps: number;
   ping: number;
   locked: boolean;
+  /** Atout de classe et grenades du joueur local. */
+  gear: HudGear | null;
 }
+
+export interface HudGear {
+  cls: ClassId;
+  /** Temps d'atout actif restant (s), 0 si inactif. */
+  active: number;
+  /** Temps de recharge restant (s). */
+  cooldown: number;
+  grenades: number;
+}
+
+const PING_COLORS = { step: 'step', shot: 'shot', grenade: 'grenade' } as const;
 
 export class HUD {
   readonly el: HTMLDivElement;
@@ -49,6 +64,9 @@ export class HUD {
   private readonly reloadBox: HTMLDivElement;
   private readonly reloadFill: HTMLDivElement;
   private readonly center: HTMLDivElement;
+  private readonly blindfold: HTMLDivElement;
+  private readonly blindCount: HTMLDivElement;
+  private readonly blindText: HTMLDivElement;
   private readonly killfeed: HTMLDivElement;
   private readonly notice: HTMLDivElement;
   private readonly vignette: HTMLDivElement;
@@ -57,6 +75,20 @@ export class HUD {
   private readonly fps: HTMLDivElement;
   private readonly clickToPlay: HTMLDivElement;
   private readonly dmgLayer: HTMLDivElement;
+  private readonly pingDir: HTMLDivElement;
+  private readonly overlay: HTMLDivElement;
+  private readonly healFlash: HTMLDivElement;
+  private readonly ability: HTMLDivElement;
+  private readonly abilityName: HTMLSpanElement;
+  private readonly abilityState: HTMLSpanElement;
+  private readonly abilityFill: HTMLDivElement;
+  private readonly grenade: HTMLDivElement;
+  private readonly grenadeCount: HTMLSpanElement;
+  private gearKey = '';
+  private readonly modeInfo: HTMLDivElement;
+  private modeInfoKey = '';
+  private readonly zoneMarker: HTMLDivElement;
+  private readonly zoneDist: HTMLSpanElement;
   private state: RoomStateDTO | null = null;
   private lastHp = MAX_HEALTH;
   private centerKey = '';
@@ -102,6 +134,9 @@ export class HUD {
     this.reloadFill = h('div', {});
     this.reloadBox = h('div', { class: 'reload-ring hidden' }, 'RECHARGEMENT', h('div', { class: 'reload-bar' }, this.reloadFill));
     this.center = h('div', { class: 'center-msg' });
+    this.blindCount = h('div', { class: 'bf-count' });
+    this.blindText = h('div', { class: 'bf-text' });
+    this.blindfold = h('div', { class: 'blindfold hidden' }, h('div', { class: 'bf-icon' }, '🙈'), h('div', { class: 'bf-title' }, 'YEUX BANDÉS'), this.blindCount, this.blindText);
     this.killfeed = h('div', { class: 'killfeed' });
     this.notice = h('div', { class: 'notice hidden' });
     this.vignette = h('div', { class: 'vignette' });
@@ -110,22 +145,41 @@ export class HUD {
     this.fps = h('div', { class: 'fps hidden' });
     this.clickToPlay = h('div', { class: 'click-to-play hidden' }, 'Clique pour reprendre le contrôle');
     this.dmgLayer = h('div', {});
+    this.pingDir = h('div', { class: 'ping-dir' });
+    this.modeInfo = h('div', { class: 'mode-info hidden' });
+    this.zoneDist = h('span', { class: 'zm-dist' });
+    this.zoneMarker = h('div', { class: 'zone-marker hidden' }, h('span', { class: 'zm-icon' }, '👑'), this.zoneDist);
+    this.overlay = h('div', { class: 'ability-overlay' });
+    this.healFlash = h('div', { class: 'heal-flash' });
+    this.abilityName = h('span', { class: 'ab-name' });
+    this.abilityState = h('span', { class: 'ab-state' });
+    this.abilityFill = h('div', { class: 'ab-fill' });
+    this.ability = h('div', { class: 'gear-chip ability' }, this.abilityFill, h('kbd', {}, 'E'), h('div', { class: 'ab-text' }, this.abilityName, this.abilityState));
+    this.grenadeCount = h('span', { class: 'gr-count' }, `×${GRENADE.perMatch}`);
+    this.grenade = h('div', { class: 'gear-chip grenade', title: 'Grenade (1 par match)' }, h('kbd', {}, 'G'), h('span', { class: 'gr-icon' }), this.grenadeCount);
 
     this.el = h(
       'div',
       { class: 'hud hidden' },
       this.scope,
+      this.overlay,
+      this.healFlash,
       this.vignette,
       this.dmgDir,
+      this.pingDir,
       this.dmgLayer,
+      this.zoneMarker,
       this.crosshair,
       this.hitmarker,
       this.reloadBox,
+      this.blindfold,
       h('div', { class: 'hud-top' }, scoreBox(0, this.name0, this.sc0, this.conn0, this.pips0), this.timerBox, scoreBox(1, this.name1, this.sc1, this.conn1, this.pips1)),
+      this.modeInfo,
       this.notice,
       this.killfeed,
       this.center,
       h('div', { class: 'hud-health' }, this.heart, h('div', {}, this.hpNum, h('div', { class: 'hp-bar' }, this.hpFill))),
+      h('div', { class: 'hud-gear' }, this.ability, this.grenade),
       h('div', { class: 'hud-ammo' }, this.wname, h('div', { class: 'ammo-main' }, this.mag, this.res), slotsBox),
       this.fps,
       this.clickToPlay,
@@ -140,8 +194,27 @@ export class HUD {
     this.el.classList.add('hidden');
   }
 
+  /** Cache-cache : écran noir du chercheur pendant que l'adversaire se cache (null : retiré). */
+  setBlindfold(count: string | null, text = ''): void {
+    const on = count !== null;
+    if (this.blindfold.classList.contains('hidden') === on) this.blindfold.classList.toggle('hidden', !on);
+    if (on && this.blindCount.textContent !== count) this.blindCount.textContent = count;
+    if (on && this.blindText.textContent !== text) this.blindText.textContent = text;
+  }
+
+  get blindfolded(): boolean {
+    return !this.blindfold.classList.contains('hidden');
+  }
+
+  /** Chasse : à quatre pattes, ni viseur ni munitions (la proie ne tire pas). */
+  setProne(on: boolean): void {
+    if (this.el.classList.contains('prone') !== on) this.el.classList.toggle('prone', on);
+  }
+
   setRoom(s: RoomStateDTO): void {
     this.state = s;
+    // Chasse : ni vie, ni atout, ni grenade, une seule arme (masqués).
+    this.el.classList.toggle('hunt', getMode(s.mode).hunt);
     const p0 = s.players[0];
     const p1 = s.players[1];
     this.name0.textContent = (p0?.name ?? '—') + (s.you === 0 ? ' (toi)' : '');
@@ -154,9 +227,12 @@ export class HUD {
       [this.pips0, s.scores[0]],
       [this.pips1, s.scores[1]],
     ] as const) {
-      pips.replaceChildren(...Array.from({ length: s.roundsToWin }, (_, i) => h('span', { class: `pip${i < score ? ' on' : ''}` })));
+      // Pastilles pour les petits scores ; au-delà, le score affiché suffit.
+      pips.replaceChildren(...(s.target <= 10 ? Array.from({ length: s.target }, (_, i) => h('span', { class: `pip${i < score ? ' on' : ''}` })) : []));
     }
-    this.roundLabel.textContent = s.phase === 'sudden' ? 'MORT SUBITE' : `Manche ${Math.max(1, s.round)}`;
+    const mode = getMode(s.mode);
+    if (mode.kind === 'rounds') this.roundLabel.textContent = s.phase === 'sudden' ? 'MORT SUBITE' : `Manche ${Math.max(1, s.round)}`;
+    else this.roundLabel.textContent = s.phase === 'sudden' ? 'PROLONGATION' : mode.name;
     this.timerBox.classList.toggle('sudden', s.phase === 'sudden');
   }
 
@@ -167,7 +243,7 @@ export class HUD {
       let remaining = 0;
       if (s.pausedUntil > 0) remaining = s.phaseEndsAt - s.serverTime;
       else if (s.phase === 'playing' || s.phase === 'sudden') remaining = s.phaseEndsAt - Math.max(f.serverNow, s.frozenUntil);
-      else if (s.phase === 'countdown') remaining = 90_000;
+      else if (s.phase === 'countdown') remaining = getMode(s.mode).duration * 1000;
       remaining = Math.max(0, remaining);
       const sec = Math.ceil(remaining / 1000);
       this.timer.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -210,9 +286,78 @@ export class HUD {
     this.crosshair.classList.toggle('hidden', f.scoped || !f.alive);
     this.scope.classList.toggle('hidden', !f.scoped || !f.alive);
 
+    this.updateGear(f.gear, f.alive);
+
     this.fps.classList.toggle('hidden', !this.showFps);
     if (this.showFps) this.fps.textContent = `${Math.round(f.fps)} FPS • ${Math.round(f.ping)} ms`;
     this.clickToPlay.classList.toggle('hidden', f.locked || !s || s.phase === 'matchEnd');
+  }
+
+  private updateGear(g: HudGear | null, alive: boolean): void {
+    this.ability.classList.toggle('hidden', !g);
+    this.grenade.classList.toggle('hidden', !g);
+    if (!g) {
+      this.gearKey = '';
+      return;
+    }
+    const c = getClass(g.cls);
+    const st = g.active > 0 ? 'active' : g.cooldown > 0 ? 'cooldown' : 'ready';
+    const label = st === 'active' ? `${g.active.toFixed(1)} s` : st === 'cooldown' ? `${Math.ceil(g.cooldown)} s` : 'PRÊT';
+    const key = `${g.cls}|${st}|${label}|${g.grenades}|${alive}`;
+    if (key !== this.gearKey) {
+      this.gearKey = key;
+      this.ability.style.setProperty('--cls', c.color);
+      this.ability.className = `gear-chip ability ${st}${alive ? '' : ' off'}`;
+      this.abilityName.textContent = c.ability.toUpperCase();
+      this.abilityState.textContent = label;
+      this.grenadeCount.textContent = `×${g.grenades}`;
+      this.grenade.classList.toggle('empty', g.grenades <= 0);
+      this.overlay.className = `ability-overlay${st === 'active' ? ` on cls-${g.cls}` : ''}`;
+    }
+    const fill = st === 'active' ? g.active / c.duration : st === 'cooldown' ? 1 - g.cooldown / c.cooldown : 1;
+    this.abilityFill.style.transform = `scaleX(${Math.max(0, Math.min(1, fill))})`;
+  }
+
+  /**
+   * Ligne d'information du mode sous le score (zone, progression des armes…).
+   * `tone` : couleur (neutre, à toi, adversaire, alerte).
+   */
+  setModeInfo(text: string | null, tone: 'neutral' | 'mine' | 'foe' | 'alert' = 'neutral'): void {
+    const key = `${text}|${tone}`;
+    if (key === this.modeInfoKey) return;
+    this.modeInfoKey = key;
+    this.modeInfo.className = `mode-info ${tone}${text ? '' : ' hidden'}`;
+    this.modeInfo.textContent = text ?? '';
+  }
+
+  /** Repère de la zone à l'écran (coordonnées en pixels), bord de l'écran si elle est hors champ. */
+  setZoneMarker(pos: { x: number; y: number; edge: boolean } | null, dist = 0, tone: 'neutral' | 'mine' | 'foe' | 'alert' = 'neutral'): void {
+    if (!pos) {
+      this.zoneMarker.classList.add('hidden');
+      return;
+    }
+    this.zoneMarker.className = `zone-marker ${tone}${pos.edge ? ' edge' : ''}`;
+    this.zoneMarker.style.transform = `translate(${Math.round(pos.x)}px, ${Math.round(pos.y)}px)`;
+    this.zoneDist.textContent = dist < 1 ? '' : `${Math.round(dist)} m`;
+  }
+
+  /** Signal du radar sonore : flèche autour du viseur (angle relatif, 0 = devant). */
+  ping(angle: number, kind: keyof typeof PING_COLORS): void {
+    const i = h('i', { class: PING_COLORS[kind] });
+    i.style.transform = `rotate(${angle}rad)`;
+    this.pingDir.append(i);
+    while (this.pingDir.children.length > 8) this.pingDir.firstElementChild?.remove();
+    setTimeout(() => i.remove(), 1400);
+  }
+
+  /** Flash vert et « +50 » lors d'un soin. */
+  healed(amount: number): void {
+    this.healFlash.classList.remove('show');
+    void this.healFlash.offsetWidth;
+    this.healFlash.classList.add('show');
+    const el = h('div', { class: 'heal-num' }, `+${amount}`);
+    this.dmgLayer.append(el);
+    setTimeout(() => el.remove(), 1100);
   }
 
   /** Message central (compte à rebours, mort subite…). Ne relance l'animation que si le texte change. */
@@ -260,7 +405,7 @@ export class HUD {
   }
 
   feed(ev: KillFeedEvent, names: [string, string]): void {
-    const wp = WEAPONS[ev.weapon]?.name ?? '';
+    const wp = ev.weapon === GRENADE.weaponId ? GRENADE.name : (WEAPONS[ev.weapon]?.name ?? '');
     const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim]);
     const row =
       ev.killer === null || ev.killer === ev.victim
@@ -274,7 +419,12 @@ export class HUD {
   clearTransient(): void {
     this.killfeed.replaceChildren();
     this.dmgDir.replaceChildren();
+    this.pingDir.replaceChildren();
+    this.healFlash.classList.remove('show');
+    this.setModeInfo(null);
+    this.setZoneMarker(null);
     this.dmgLayer.replaceChildren();
     this.setCenter('', '', false);
+    this.setBlindfold(null);
   }
 }

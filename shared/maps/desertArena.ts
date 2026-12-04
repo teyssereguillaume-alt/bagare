@@ -115,6 +115,8 @@ export const DESERT_ARENA: MapDef = {
   boxes,
   props,
   spawns,
+  // Trousses de soin (moitié ouest ; symétriques ajoutées automatiquement)
+  medkitSpots: [[-14.5, 0, 0.5], [-31, 0, -21], [-2, 0, -21], [-2, 0, 21], [-14, 4.7, 14]],
   theme: {
     sky: 0x7ec8e3,
     fog: 0xf3d9b1,

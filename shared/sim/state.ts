@@ -33,6 +33,10 @@ export interface SimState {
   reload: number;
   /** Temps de changement d'arme restant (s). */
   switchT: number;
+  /** Arme imposée par le mode de jeu (-1 : choix libre). */
+  lockedWeapon: number;
+  /** Posture imposée par le mode (STANCE : 0 libre, 1 chasseur, 2 à quatre pattes). */
+  stance: number;
 }
 
 export function createSimState(x: number, y: number, z: number, yaw: number): SimState {
@@ -58,6 +62,8 @@ export function createSimState(x: number, y: number, z: number, yaw: number): Si
     cooldown: 0,
     reload: 0,
     switchT: 0,
+    lockedWeapon: -1,
+    stance: 0,
   };
 }
 

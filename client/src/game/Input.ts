@@ -11,6 +11,8 @@ export class InputManager {
   private dy = 0;
   private reloadLatch = false;
   private jumpLatch = false;
+  private grenadeLatch = false;
+  private abilityLatch = false;
   private wheel = 0;
   private weaponKey: number | null = null;
   locked = false;
@@ -86,6 +88,8 @@ export class InputManager {
       if (!this.keys.has(e.code)) {
         if (e.code === 'KeyR') this.reloadLatch = true;
         if (e.code === 'Space') this.jumpLatch = true;
+        if (e.code === 'KeyG') this.grenadeLatch = true;
+        if (e.code === 'KeyE') this.abilityLatch = true;
         const m = /^Digit([1-5])$/.exec(e.code) ?? /^Numpad([1-5])$/.exec(e.code);
         if (m) this.weaponKey = Number(m[1]) - 1;
       }
@@ -120,6 +124,8 @@ export class InputManager {
     if (!this.locked) {
       this.reloadLatch = false;
       this.jumpLatch = false;
+      this.grenadeLatch = false;
+      this.abilityLatch = false;
       return 0;
     }
     const k = this.keys;
@@ -133,8 +139,12 @@ export class InputManager {
     if (this.mouseButtons & 1) bits |= KEY.fire;
     if (this.mouseButtons & 4) bits |= KEY.aim;
     if (this.reloadLatch || k.has('KeyR')) bits |= KEY.reload;
+    if (this.grenadeLatch || k.has('KeyG')) bits |= KEY.grenade;
+    if (this.abilityLatch || k.has('KeyE')) bits |= KEY.ability;
     this.reloadLatch = false;
     this.jumpLatch = false;
+    this.grenadeLatch = false;
+    this.abilityLatch = false;
     return bits;
   }
 

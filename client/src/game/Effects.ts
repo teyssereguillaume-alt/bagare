@@ -269,6 +269,26 @@ export class Effects {
     this.flashT = dur;
   }
 
+  /** Nuage coloré (disparition du Camouflage, Blindage…). */
+  puff(pos: THREE.Vector3, color: number, count = 26, speed = 2.5): void {
+    const n = Math.max(6, Math.round(count * this.particleScale));
+    for (let i = 0; i < n; i++) {
+      const v = this.randomDir(new THREE.Vector3(), speed * (0.4 + Math.random() * 0.6));
+      v.y = Math.abs(v.y) * 0.8 + 0.5;
+      const p = pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 1.6, (Math.random() - 0.5) * 0.6));
+      this.spawn(p, v, 0.5 + Math.random() * 0.4, 0.12 + Math.random() * 0.1, color, -1, 3);
+    }
+  }
+
+  /** Particules vertes qui montent (soin). */
+  heal(pos: THREE.Vector3): void {
+    const n = Math.max(6, Math.round(20 * this.particleScale));
+    for (let i = 0; i < n; i++) {
+      const p = pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, Math.random() * 0.6, (Math.random() - 0.5) * 0.9));
+      this.spawn(p, new THREE.Vector3(0, 1.8 + Math.random(), 0), 0.8, 0.09, i % 3 ? 0x5bd13a : 0xffffff, -0.5, 1);
+    }
+  }
+
   /** Traînée de fumée d'un projectile. */
   smoke(pos: THREE.Vector3): void {
     const v = this.randomDir(new THREE.Vector3(), 0.3);

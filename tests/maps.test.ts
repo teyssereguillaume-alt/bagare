@@ -132,6 +132,12 @@ describe.each(MAP_LIST.map((m) => [m.name, m] as const))('arène « %s »', (_na
       expect(reached(nodes, x, y, z), hp.label).toBe(true);
       expect(reached(nodes, -x, y, -z), `${hp.label} (côté opposé)`).toBe(true);
     }
+    // Emplacements des trousses de soin (et leurs symétriques) atteignables à pied
+    expect(map.medkitSpots.length).toBeGreaterThanOrEqual(2);
+    for (const [x, y, z] of map.medkitSpots) {
+      expect(reached(nodes, x, y, z), `trousse (${x}, ${y}, ${z})`).toBe(true);
+      expect(reached(nodes, -x, y, -z), `trousse (${-x}, ${y}, ${-z})`).toBe(true);
+    }
     // La majorité de la surface au sol est accessible (pas de zone enfermée)
     const ground = nodes.filter((n) => Math.abs(n[1] - CENTER_TO_FEET) < 0.3).length;
     const cells = ((map.halfSize[0] * 2) / CELL) * ((map.halfSize[1] * 2) / CELL);

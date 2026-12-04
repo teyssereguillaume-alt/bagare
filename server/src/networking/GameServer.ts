@@ -233,6 +233,20 @@ export class GameServer {
       if (ctx) ctx.room.setMap(ctx.slot, payload.mapId, now());
     });
 
+    socket.on('room:class', (payload) => {
+      if (!this.limit(socket, 'room')) return;
+      if (!isPlainObject(payload) || typeof payload.cls !== 'string' || payload.cls.length > 16) return;
+      const ctx = this.roomOf(socket);
+      if (ctx) ctx.room.setClass(ctx.slot, payload.cls, now());
+    });
+
+    socket.on('room:mode', (payload) => {
+      if (!this.limit(socket, 'room')) return;
+      if (!isPlainObject(payload) || typeof payload.mode !== 'string' || payload.mode.length > 16) return;
+      const ctx = this.roomOf(socket);
+      if (ctx) ctx.room.setMode(ctx.slot, payload.mode, now());
+    });
+
     socket.on('room:rematch', () => {
       if (!this.limit(socket, 'room')) return;
       const ctx = this.roomOf(socket);

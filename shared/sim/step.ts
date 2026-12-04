@@ -15,6 +15,7 @@ import {
   SPRINT_SPEED,
   WALK_SPEED,
 } from '../constants/game';
+import { HUNT, STANCE } from '../constants/hunt';
 import { WEAPONS, WEAPON_COUNT, fireInterval } from '../constants/weapons';
 import { KEY, type InputCmd } from '../types/protocol';
 import type { SimState } from './state';
@@ -82,10 +83,17 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
     wz /= wlen;
   }
   const weapon = WEAPONS[s.weapon]!;
-  s.aiming = active && (k & KEY.aim) !== 0 && s.switchT <= 0;
-  s.sprinting = active && (k & KEY.sprint) !== 0 && fwd > 0 && !s.aiming;
+  // Mode Chasse : à quatre pattes, on rampe sans viser ni tirer ; le chasseur ne court ni ne saute.
+  const prone = s.stance === STANCE.prone;
+  const restricted = prone || s.stance === STANCE.hunter;
+  // Cache-cache : le joueur déguisé se déplace librement mais n'a pas d'arme.
+  const unarmed = prone || s.stance === STANCE.prop;
+  s.aiming = active && !unarmed && (k & KEY.aim) !== 0 && s.switchT <= 0;
+  s.sprinting = active && !restricted && (k & KEY.sprint) !== 0 && fwd > 0 && !s.aiming;
   let maxSpeed = s.sprinting ? SPRINT_SPEED : WALK_SPEED;
   if (s.aiming) maxSpeed = AIM_SPEED * weapon.aimMoveFactor;
+  if (prone) maxSpeed = HUNT.crawlSpeed;
+  else if (restricted) maxSpeed = Math.min(maxSpeed, HUNT.hunterSpeed);
   const tx = wx * maxSpeed;
   const tz = wz * maxSpeed;
   const accel = s.grounded ? (wlen > 0 ? GROUND_ACCEL : GROUND_DECEL) : AIR_ACCEL;
@@ -102,7 +110,7 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
     s.vx += (dvx / dlen) * maxDv;
     s.vz += (dvz / dlen) * maxDv;
   }
-  const jumpPressed = active && (k & KEY.jump) !== 0;
+  const jumpPressed = active && !restricted && (k & KEY.jump) !== 0;
   if (jumpPressed && !s.jumpHeld && s.grounded) {
     s.vy = JUMP_VELOCITY;
     s.grounded = false;
@@ -155,8 +163,9 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
   }
 
   const firePressed = (k & KEY.fire) !== 0;
-  if (active) {
-    const wanted = input.w | 0;
+  if (active && !unarmed) {
+    // Arme imposée par le mode (course aux armes, duel de snipers) : le choix du joueur est ignoré.
+    const wanted = s.lockedWeapon >= 0 ? s.lockedWeapon : input.w | 0;
     if (wanted >= 0 && wanted < WEAPON_COUNT && wanted !== s.weapon) {
       s.weapon = wanted;
       s.switchT = WEAPONS[wanted]!.switchTime;

@@ -16,6 +16,8 @@ export type BoxKind =
   | 'container'
   | 'rail'
   | 'invisible'
+  /** Invisible, n'arrête que les déplacements (ni les balles, ni la vue). */
+  | 'barrier'
   // Ville miniature
   | 'building'
   | 'car'
@@ -139,5 +141,11 @@ export interface MapDef {
   boxes: BoxDef[];
   props: PropDef[];
   spawns: SpawnPair[];
+  /**
+   * Emplacements possibles des trousses de soin sur une moitié de la carte
+   * (x, hauteur du sol, z). Chaque emplacement a son symétrique (-x, -z) :
+   * à chaque manche, des paires sont tirées au sort (équité entre les camps).
+   */
+  medkitSpots: [number, number, number][];
   theme: MapTheme;
 }

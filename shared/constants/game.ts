@@ -5,7 +5,7 @@
  */
 
 export const GAME_NAME = 'DUEL ZONE';
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 6;
 
 // ---- Réseau / simulation -------------------------------------------------
 /** Fréquence d'envoi des instantanés réseau (ticks / seconde). */
@@ -41,11 +41,8 @@ export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const PLAYER_NAME_MAX = 16;
 
 // ---- Manches ---------------------------------------------------------------
-export const ROUNDS_TO_WIN = 5;
+// Score à atteindre, durées et prolongations : voir constants/modes.ts.
 export const COUNTDOWN_S = 3;
-export const ROUND_DURATION_S = 90;
-/** Durée maximale de la mort subite avant arbitrage aux points de vie. */
-export const SUDDEN_DEATH_S = 30;
 export const ROUND_END_S = 4;
 /** Délai de reprise après la reconnexion d'un joueur. */
 export const RESUME_DELAY_S = 3;
@@ -79,6 +76,40 @@ export const SNAP_TO_GROUND = 0.3;
 /** Vitesse horizontale théorique maximale (contrôle anti-triche). */
 export const MAX_HORIZONTAL_SPEED = SPRINT_SPEED * 1.05;
 
+// ---- Grenade ------------------------------------------------------------------
+/**
+ * Grenade à main (touche G) : rebondit sur le décor, explose après le délai.
+ * `perMatch` : nombre de grenades pour tout le match (non rechargées entre les
+ * manches, sauf si `refillEachRound` vaut true).
+ */
+export const GRENADE = {
+  perMatch: 1,
+  refillEachRound: false,
+  /** Identifiant d'arme utilisé dans les événements (fil des éliminations). */
+  weaponId: 5,
+  name: 'Grenade',
+  throwSpeed: 15,
+  throwLift: 3.5,
+  gravity: 20,
+  fuse: 2.2,
+  radius: 0.12,
+  /** Rebond (part de la vitesse normale conservée) et frottement (part de la vitesse tangentielle). */
+  bounce: 0.42,
+  friction: 0.72,
+  splashRadius: 6,
+  splashDamage: 100,
+  selfDamageFactor: 0.5,
+} as const;
+
+// ---- Trousses de soin ----------------------------------------------------------
+export const MEDKIT = {
+  /** Trousses présentes à chaque manche (tirées au sort parmi les emplacements de la carte). */
+  perRound: 4,
+  heal: 50,
+  /** Distance horizontale de ramassage (m). */
+  pickupRadius: 1.1,
+} as const;
+
 // ---- Hitbox (relatives aux pieds) ----------------------------------------------
 export const HITBOX = {
   bodyBottom: 0.35,
@@ -91,7 +122,13 @@ export const HITBOX = {
 // ---- Groupes de collision Rapier (appartenance << 16 | filtre) -------------------
 export const GROUP_WORLD = 0x0001ffff;
 export const GROUP_PLAYER_BODY = 0x00020000;
-export const GROUP_QUERY_MOVE = 0x00020001;
+/** Les déplacements heurtent le décor ET les barrières (bit 0x0008). */
+export const GROUP_QUERY_MOVE = 0x00020009;
+/**
+ * Barrière invisible qui n'arrête que les déplacements (pas les balles ni la
+ * vue) : mode Chasse, devant les murets destructibles.
+ */
+export const GROUP_MOVE_ONLY = 0x0008ffff;
 export const GROUP_QUERY_RAY = 0x00040001;
 
 // ---- Limites de fréquence (messages / seconde, rafale) ----------------------------

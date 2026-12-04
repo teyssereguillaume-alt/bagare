@@ -99,6 +99,8 @@ export const SPACE_BASE: MapDef = {
   boxes,
   props,
   spawns,
+  // Trousses de soin (moitié ouest ; symétriques ajoutées automatiquement)
+  medkitSpots: [[-9.5, 0, 9.5], [-28.5, 0, -19.5], [-2, 0, -16.5], [-17.5, 0, -5.5], [-15, 4.6, 9]],
   theme: {
     sky: 0x0b1026,
     fog: 0x141b3d,

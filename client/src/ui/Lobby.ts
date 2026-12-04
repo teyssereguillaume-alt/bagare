@@ -2,6 +2,9 @@
  * Salon d'attente d'une salle privée : code à partager, joueurs, choix de
  * l'arène, bouton PRÊT.
  */
+import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
+import { GRENADE } from '@shared/constants/game';
+import { MODES, getMode, type ModeId } from '@shared/constants/modes';
 import { MAP_LIST } from '@shared/maps';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
@@ -9,6 +12,8 @@ import { h } from './dom';
 export interface LobbyActions {
   ready(ready: boolean): void;
   selectMap(mapId: string): void;
+  selectClass(cls: ClassId): void;
+  selectMode(mode: ModeId): void;
   leave(): void;
   copied(ok: boolean): void;
   click(): void;
@@ -21,6 +26,10 @@ export class Lobby {
   private readonly readyBtn: HTMLButtonElement;
   private readonly hint: HTMLParagraphElement;
   private readonly mapCards = new Map<string, HTMLButtonElement>();
+  private readonly classCards = new Map<ClassId, HTMLButtonElement>();
+  private readonly modeCards = new Map<ModeId, HTMLButtonElement>();
+  private readonly gearNote: HTMLParagraphElement;
+  private readonly classPicker: HTMLDivElement;
   private state: RoomStateDTO | null = null;
 
   constructor(private readonly actions: LobbyActions) {
@@ -50,6 +59,46 @@ export class Lobby {
       this.mapCards.set(m.id, card);
       maps.append(card);
     }
+    const modes = h('div', { class: 'mode-picker', role: 'radiogroup', 'aria-label': 'Mode de jeu' });
+    for (const m of MODES) {
+      const card = h(
+        'button',
+        { class: `mode-card mode-${m.id}`, role: 'radio', 'aria-checked': 'false', 'data-mode': m.id },
+        h('span', { class: 'mode-icon' }, MODE_ICON[m.id]),
+        h('span', { class: 'mode-name' }, m.name),
+        h('span', { class: 'mode-desc' }, m.description),
+      ) as HTMLButtonElement;
+      card.addEventListener('click', () => {
+        if (this.state?.mode === m.id) return;
+        this.actions.click();
+        this.actions.selectMode(m.id);
+      });
+      this.modeCards.set(m.id, card);
+      modes.append(card);
+    }
+    const classes = h('div', { class: 'class-picker', role: 'radiogroup', 'aria-label': 'Classe' });
+    this.classPicker = classes;
+    this.gearNote = h('p', { class: 'muted small' });
+    for (const c of CLASSES) {
+      const card = h(
+        'button',
+        { class: `class-card cls-${c.id}`, role: 'radio', 'aria-checked': 'false', 'data-class': c.id },
+        h('span', { class: 'class-icon' }, CLASS_ICON[c.id]),
+        h('span', { class: 'class-name' }, c.name),
+        h('span', { class: 'class-ability' }, `[E] ${c.ability} • ${c.duration} s`),
+        h('span', { class: 'class-desc' }, c.description),
+        h('span', { class: 'class-cd' }, `Recharge : ${c.cooldown} s`),
+      ) as HTMLButtonElement;
+      card.style.setProperty('--cls', c.color);
+      card.addEventListener('click', () => {
+        const me = this.state?.players[this.state.you];
+        if (me?.cls === c.id) return;
+        this.actions.click();
+        this.actions.selectClass(c.id);
+      });
+      this.classCards.set(c.id, card);
+      classes.append(card);
+    }
     const copyCode = h('button', { class: 'btn yellow small' }, 'COPIER LE CODE');
     copyCode.addEventListener('click', () => this.copy(this.state?.code ?? ''));
     const copyLink = h('button', { class: 'btn ghost small' }, 'COPIER LE LIEN');
@@ -75,6 +124,11 @@ export class Lobby {
         h('div', { class: 'lobby-code' }, this.codeEl, h('div', { class: 'row' }, copyCode, copyLink)),
         h('p', { class: 'muted' }, "Envoie ce code à ton adversaire. Il pourra rejoindre avec « REJOINDRE UNE SALLE »."),
         this.players,
+        h('h3', { class: 'map-title' }, 'MODE DE JEU'),
+        modes,
+        h('h3', { class: 'map-title' }, 'TA CLASSE'),
+        classes,
+        this.gearNote,
         h('h3', { class: 'map-title' }, 'ARÈNE'),
         maps,
         h('div', { class: 'row center' }, this.readyBtn),
@@ -90,6 +144,8 @@ export class Lobby {
           key('Maj', ' Courir'),
           key('R', ' Recharger'),
           key('1-5 / Molette', ' Armes'),
+          key('E', ' Atout de classe'),
+          key('G', ' Grenade'),
           key('Échap', ' Pause'),
         ),
         h('div', { class: 'row center' }, leave),
@@ -124,6 +180,7 @@ export class Lobby {
         { class: `pcard p${slot}` },
         h('div', { class: 'avatar' }),
         h('div', { class: 'pname' }, p.name + you),
+        classBadge(p.cls),
         !p.connected
           ? h('span', { class: 'badge off' }, 'DÉCONNECTÉ')
           : p.ready
@@ -133,6 +190,25 @@ export class Lobby {
     };
     for (const [id, card] of this.mapCards) {
       const on = id === s.mapId;
+      card.classList.toggle('selected', on);
+      card.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    for (const [id, card] of this.modeCards) {
+      const on = id === s.mode;
+      card.classList.toggle('selected', on);
+      card.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    const hunt = getMode(s.mode).hunt;
+    const hide = getMode(s.mode).hideSeek;
+    this.classPicker.classList.toggle('dimmed', hunt || hide);
+    this.gearNote.textContent = hunt
+      ? 'Mode Chasse : ni atout de classe, ni grenade, ni trousse de soin. L’arène choisie habille le terrain de chasse (deux enclos face à face).'
+      : hide
+        ? `Cache-cache : ni atout de classe, ni grenade, ni trousse. Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
+        : `Chaque joueur a aussi ${GRENADE.perMatch} grenade${GRENADE.perMatch > 1 ? 's' : ''} pour tout le match [G], et des trousses de soin apparaissent à des endroits aléatoires.`;
+    const myCls = s.players[s.you]?.cls;
+    for (const [id, card] of this.classCards) {
+      const on = id === myCls;
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
     }
@@ -149,4 +225,15 @@ export class Lobby {
           ? 'Clique sur PRÊT quand tu veux commencer !'
           : 'C’est parti !';
   }
+}
+
+const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈' };
+
+const CLASS_ICON: Record<ClassId, string> = { stealth: '👻', support: '📡', action: '🛡️' };
+
+function classBadge(cls: ClassId): HTMLElement {
+  const c = getClass(cls);
+  const el = h('span', { class: 'badge cls', title: `${c.ability} : ${c.description}` }, `${CLASS_ICON[cls]} ${c.name.toUpperCase()}`);
+  el.style.setProperty('--cls', c.color);
+  return el;
 }

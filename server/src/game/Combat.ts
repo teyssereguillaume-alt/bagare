@@ -2,6 +2,7 @@
  * Résolution des tirs instantanés (hitscan) et des explosions côté serveur.
  */
 import { CENTER_TO_FEET, EYE_HEIGHT } from '@shared/constants/game';
+import { eyeHeightFor } from '@shared/constants/hunt';
 import { damageAtDistance, effectiveSpread, type WeaponConfig } from '@shared/constants/weapons';
 import { distanceToBody, rayPlayer, type Vec3 } from '@shared/sim/hitbox';
 import type { PhysicsWorld } from '@shared/sim/physicsWorld';
@@ -9,8 +10,8 @@ import type { SimState } from '@shared/sim/state';
 import { spreadDirection } from '@shared/sim/spread';
 import { aimDirection } from '@shared/sim/step';
 
-export function eyePosition(s: { x: number; y: number; z: number }): Vec3 {
-  return [s.x, s.y - CENTER_TO_FEET + EYE_HEIGHT, s.z];
+export function eyePosition(s: { x: number; y: number; z: number; stance?: number }): Vec3 {
+  return [s.x, s.y - CENTER_TO_FEET + eyeHeightFor(s.stance ?? 0, EYE_HEIGHT), s.z];
 }
 
 export { spreadDirection };
@@ -37,6 +38,8 @@ export function resolveHitscan(
   weapon: WeaponConfig,
   target: Vec3 | null,
   rand: () => number,
+  /** Test d'impact personnalisé (cache-cache : hitbox du déguisement) à la place de la silhouette. */
+  hitTest?: (o: Vec3, d: Vec3, maxDist: number) => { dist: number; head: boolean } | null,
 ): HitscanResult {
   const origin = eyePosition(shooter);
   const aim = aimDirection(shooter.yaw, shooter.pitch) as Vec3;
@@ -50,7 +53,7 @@ export function resolveHitscan(
     const dir = spreadDirection(aim, spread, rand);
     const wall = physics.raycast(origin, dir, weapon.rangeMax);
     const maxD = wall ? wall.dist : weapon.rangeMax;
-    const ph = target ? rayPlayer(origin, dir, maxD, target) : null;
+    const ph = hitTest ? hitTest(origin, dir, maxD) : target ? rayPlayer(origin, dir, maxD, target) : null;
     if (ph) {
       const base = damageAtDistance(weapon, ph.dist);
       const dmg = base * (ph.head ? weapon.headMultiplier : 1);

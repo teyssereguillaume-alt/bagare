@@ -16,6 +16,8 @@ export interface AvatarState {
   pitch: number;
   alive: boolean;
   weapon: number;
+  /** Mode Chasse : à quatre pattes (arme rangée). */
+  prone?: boolean;
 }
 
 export type AvatarMode = 'play' | 'idle' | 'victory' | 'defeat';
@@ -214,6 +216,7 @@ export class CharacterAvatar {
     if (this.mode === 'defeat') return this.poseDefeat(time);
 
     if (!s.alive) return this.poseDeath(dt, time);
+    if (s.prone) return this.poseProne(dt, s);
 
     // Marche / course
     const speed = s.grounded ? s.speed : 0;
@@ -256,6 +259,28 @@ export class CharacterAvatar {
       this.body.position.y = 0.95 + Math.sin(time * 2) * 0.02;
       this.head.rotation.y = Math.sin(time * 0.7) * 0.4;
     }
+  }
+
+  /**
+   * À quatre pattes (mode Chasse) : buste horizontal, bras tendus vers le sol,
+   * genoux au sol. La silhouette correspond à PRONE_PARTS (shared/sim/hitbox.ts).
+   */
+  private poseProne(dt: number, s: AvatarState): void {
+    this.setWeapon(-1);
+    const k = Math.min(1, s.speed / 1.7);
+    this.walkPhase += dt * 7 * (k > 0.05 ? 1 : 0);
+    const crawl = Math.sin(this.walkPhase) * 0.35 * k;
+    this.body.position.set(0, 0.6, 0.12);
+    this.body.rotation.x = -Math.PI / 2;
+    // Tête relevée : regarde devant (et suit un peu le tangage).
+    this.head.rotation.x = Math.PI / 2 - 0.15 + Math.max(-0.4, Math.min(0.5, s.pitch)) * 0.6;
+    this.armL.rotation.x = Math.PI / 2 + crawl;
+    this.armR.rotation.x = Math.PI / 2 - crawl;
+    this.armL.rotation.z = 0.08;
+    this.armR.rotation.z = -0.08;
+    // Jambes repliées vers l'arrière, genoux au sol.
+    this.legL.rotation.x = 0.62 - crawl;
+    this.legR.rotation.x = 0.62 + crawl;
   }
 
   private poseDeath(dt: number, time: number): void {

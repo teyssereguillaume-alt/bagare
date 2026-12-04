@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { CENTER_TO_FEET, EYE_HEIGHT, SIM_DT } from '@shared/constants/game';
+import { eyeHeightFor } from '@shared/constants/hunt';
 import { cloneSimState, createSimState, type SimState } from '@shared/sim/state';
 import { stepPlayer, type Mover, type StepResult } from '@shared/sim/step';
 import { SNAP_FLAG, type InputCmd, type PlayerSnap } from '@shared/types/protocol';
@@ -18,6 +19,8 @@ export class LocalPlayer {
   private readonly correction = new THREE.Vector3();
   /** Nombre de corrections significatives (diagnostic). */
   corrections = 0;
+  /** Hauteur des yeux affichée (transition douce debout / à quatre pattes). */
+  private eyeH = EYE_HEIGHT;
 
   constructor(private mover: Mover) {}
 
@@ -74,12 +77,14 @@ export class LocalPlayer {
   /** Oubli progressif de l'erreur de correction. */
   update(dt: number): void {
     this.correction.multiplyScalar(Math.max(0, 1 - dt * 12));
+    const target = eyeHeightFor(this.state.stance, EYE_HEIGHT);
+    this.eyeH += (target - this.eyeH) * Math.min(1, dt * 8);
   }
 
   eyePosition(out: THREE.Vector3): THREE.Vector3 {
     return out.set(
       this.state.x + this.correction.x,
-      this.state.y - CENTER_TO_FEET + EYE_HEIGHT + this.correction.y,
+      this.state.y - CENTER_TO_FEET + this.eyeH + this.correction.y,
       this.state.z + this.correction.z,
     );
   }
@@ -126,6 +131,7 @@ export class RemotePlayer {
         pitch: s.pitch,
         alive: (s.f & SNAP_FLAG.alive) !== 0,
         weapon: s.w,
+        prone: (s.f & SNAP_FLAG.prone) !== 0,
       },
       time,
     );

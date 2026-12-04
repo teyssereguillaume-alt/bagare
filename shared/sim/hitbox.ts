@@ -3,6 +3,7 @@
  * utilisés par le serveur pour valider les tirs avec compensation de latence.
  */
 import { CENTER_TO_FEET, HITBOX } from '../constants/game';
+import type { HuntPart } from '../constants/hunt';
 
 export type Vec3 = [number, number, number];
 
@@ -86,4 +87,75 @@ export function distanceToBody(point: Vec3, p: Vec3): number {
   const dy = point[1] - y;
   const dz = point[2] - p[2];
   return Math.max(0, Math.hypot(dx, dy, dz) - HITBOX.bodyRadius);
+}
+
+// ---------------------------------------------------------------- Mode Chasse
+
+/** Partie du corps à quatre pattes : capsule (sphère si a = b) dans le repère (avant, droite, haut). */
+interface PronePartDef {
+  part: HuntPart;
+  a: Vec3;
+  b: Vec3;
+  r: number;
+}
+
+/**
+ * Silhouette à quatre pattes (relative aux pieds, « avant » = direction du
+ * regard). Elle correspond à la pose du personnage dessinée par le client.
+ */
+// Valeurs déduites de la pose du client (Characters.poseProne) : bassin à
+// 0,60 m, buste horizontal, tête relevée, bras verticaux, jambes repliées.
+const HEAD_CENTER: Vec3 = [0.62, 0, 0.62];
+const HEAD_DEF: PronePartDef = { part: 'head', a: HEAD_CENTER, b: HEAD_CENTER, r: 0.32 };
+export const PRONE_PARTS: readonly PronePartDef[] = [
+  HEAD_DEF,
+  { part: 'torso', a: [0.2, 0, 0.6], b: [-0.2, 0, 0.6], r: 0.33 },
+  { part: 'arm', a: [0.23, -0.42, 0.55], b: [0.23, -0.42, 0.14], r: 0.11 },
+  { part: 'arm', a: [0.23, 0.42, 0.55], b: [0.23, 0.42, 0.14], r: 0.11 },
+  { part: 'leg', a: [-0.3, -0.17, 0.52], b: [-0.8, -0.17, 0.2], r: 0.13 },
+  { part: 'leg', a: [-0.3, 0.17, 0.52], b: [-0.8, 0.17, 0.2], r: 0.13 },
+];
+
+/** Point local (avant, droite, haut) -> monde, pour un joueur de centre `p` et de lacet `yaw`. */
+export function proneToWorld(p: Vec3, yaw: number, l: Vec3): Vec3 {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const rx = Math.cos(yaw);
+  const rz = -Math.sin(yaw);
+  const feet = p[1] - CENTER_TO_FEET;
+  return [p[0] + fx * l[0] + rx * l[1], feet + l[2], p[2] + fz * l[0] + rz * l[1]];
+}
+
+export interface ProneHit {
+  dist: number;
+  part: HuntPart;
+}
+
+/** Rayon contre la silhouette à quatre pattes : partie la plus proche touchée. */
+export function rayProne(o: Vec3, d: Vec3, maxDist: number, p: Vec3, yaw: number): ProneHit | null {
+  let best: ProneHit | null = null;
+  for (const def of PRONE_PARTS) {
+    const a = proneToWorld(p, yaw, def.a);
+    const t = def.a === def.b ? raySphere(o, d, a, def.r) : rayCapsule(o, d, a, proneToWorld(p, yaw, def.b), def.r);
+    if (t >= 0 && t <= maxDist && (!best || t < best.dist)) best = { dist: t, part: def.part };
+  }
+  return best;
+}
+
+/**
+ * Points de la silhouette (centres et bords de chaque partie) utilisés par le
+ * serveur pour savoir si la proie est visible depuis les yeux du chasseur.
+ */
+export function proneSamples(p: Vec3, yaw: number): Vec3[] {
+  const out: Vec3[] = [];
+  for (const def of PRONE_PARTS) {
+    const ends = def.a === def.b ? [def.a] : [def.a, def.b, [(def.a[0] + def.b[0]) / 2, (def.a[1] + def.b[1]) / 2, (def.a[2] + def.b[2]) / 2] as Vec3];
+    for (const e of ends) {
+      const r = def.r * 0.9;
+      for (const off of [[0, 0, 0], [0, 0, r], [0, 0, -r], [0, r, 0], [0, -r, 0], [r, 0, 0], [-r, 0, 0]] as Vec3[]) {
+        out.push(proneToWorld(p, yaw, [e[0] + off[0], e[1] + off[1], e[2] + off[2]]));
+      }
+    }
+  }
+  return out;
 }

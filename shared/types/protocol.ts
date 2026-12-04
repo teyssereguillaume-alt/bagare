@@ -3,6 +3,9 @@
  * Le client n'envoie JAMAIS d'identifiant de joueur : son identité est
  * déterminée par le serveur à partir de la connexion et du jeton de session.
  */
+import type { ClassId } from '../constants/classes';
+import type { HuntPart } from '../constants/hunt';
+import type { ModeId } from '../constants/modes';
 import type { SimState } from '../sim/state';
 
 export type PlayerSlot = 0 | 1;
@@ -26,8 +29,12 @@ export const KEY = {
   fire: 64,
   aim: 128,
   reload: 256,
+  /** Lancer de grenade (touche G). */
+  grenade: 512,
+  /** Atout de la classe (touche E). */
+  ability: 1024,
 } as const;
-export const KEY_MASK = 511;
+export const KEY_MASK = 2047;
 
 /** Commande d'entrée produite à chaque pas de simulation (60 Hz). */
 export interface InputCmd {
@@ -51,6 +58,7 @@ export interface LobbyPlayer {
   ready: boolean;
   connected: boolean;
   wantsRematch: boolean;
+  cls: ClassId;
 }
 
 export interface RoomStateDTO {
@@ -62,7 +70,10 @@ export interface RoomStateDTO {
   players: [LobbyPlayer | null, LobbyPlayer | null];
   scores: [number, number];
   round: number;
-  roundsToWin: number;
+  /** Mode de jeu choisi dans le salon. */
+  mode: ModeId;
+  /** Score à atteindre (manches, éliminations ou points selon le mode). */
+  target: number;
   /** Heure serveur (ms) de fin de la phase courante, 0 si indéfinie. */
   phaseEndsAt: number;
   /** Partie en pause (adversaire déconnecté) : heure limite de reconnexion. */
@@ -71,12 +82,20 @@ export interface RoomStateDTO {
   frozenUntil: number;
   lastRoundWinner: PlayerSlot | -1 | null;
   lastRoundReason: RoundEndReason | null;
-  matchWinner: PlayerSlot | null;
-  matchEndReason: 'score' | 'forfeit' | null;
+  /** Vainqueur du match ; -1 : match nul. */
+  matchWinner: PlayerSlot | -1 | null;
+  matchEndReason: MatchEndReason | null;
   serverTime: number;
 }
 
-export type RoundEndReason = 'kill' | 'suicide' | 'timeout' | 'suddenDeath' | 'draw' | 'forfeit';
+/** score : score atteint ; timeout : meilleur score à la fin du temps ; damage : départage aux dégâts infligés. */
+export type MatchEndReason = 'score' | 'timeout' | 'damage' | 'draw' | 'forfeit';
+
+/**
+ * Cache-cache : `found` le chercheur a trouvé le joueur caché ; `escaped` le
+ * temps est écoulé ; `exhausted` le chercheur a épuisé sa vie en tirs ratés.
+ */
+export type RoundEndReason = 'kill' | 'suicide' | 'timeout' | 'suddenDeath' | 'draw' | 'forfeit' | 'found' | 'escaped' | 'exhausted';
 
 /** État public d'un joueur dans un instantané. */
 export interface PlayerSnap {
@@ -92,6 +111,8 @@ export interface PlayerSnap {
   f: number;
   /** Vitesse horizontale (animation). */
   v: number;
+  /** Cache-cache : index du déguisement (catalogue de l'arène), absent si aucun. */
+  d?: number;
 }
 
 export const SNAP_FLAG = {
@@ -101,6 +122,17 @@ export const SNAP_FLAG = {
   reloading: 8,
   sprinting: 16,
   switching: 32,
+  /** Atout « Camouflage » actif (le joueur n'est pas dessiné chez l'adversaire). */
+  invisible: 64,
+  /** Atout « Blindage » actif. */
+  armored: 128,
+  /** Chasse : à quatre pattes. */
+  prone: 256,
+  /**
+   * Chasse : la proie est cachée derrière le muret. La vraie position n'est
+   * pas envoyée (le joueur n'est pas dessiné) : pas de triche possible.
+   */
+  hidden: 512,
 } as const;
 
 export interface ProjectileSnap {
@@ -112,6 +144,20 @@ export interface ProjectileSnap {
   vx: number;
   vy: number;
   vz: number;
+  /** 1 : grenade (sinon roquette). */
+  g?: 1;
+}
+
+/** État de l'atout et des grenades du destinataire. */
+export interface GearSnap {
+  /** Index de la classe dans CLASSES. */
+  c: number;
+  /** Temps d'atout actif restant (s). */
+  a: number;
+  /** Temps de recharge restant (s). */
+  cd: number;
+  /** Grenades restantes. */
+  g: number;
 }
 
 export interface Snapshot {
@@ -123,6 +169,81 @@ export interface Snapshot {
   /** Dernière entrée traitée par le serveur pour le destinataire. */
   ack: number;
   hp: number;
+  /** Atout et grenades du destinataire. */
+  gear: GearSnap | null;
+  /** Trousses de soin disponibles : [id, x, y (sol), z]. */
+  mk: [number, number, number, number][];
+  /** Roi de la colline : zone de contrôle (null dans les autres modes). */
+  zone: ZoneSnap | null;
+  /** Heure serveur de réapparition du destinataire (0 : vivant ou pas de réapparition). */
+  ra: number;
+  /** Mode Chasse (null dans les autres modes). */
+  hunt: HuntSnap | null;
+  /** Cache-cache (null dans les autres modes). */
+  hs: HideSeekSnap | null;
+}
+
+/** Étape d'une manche de cache-cache. */
+export type HideSeekStep = 'hide' | 'seek';
+
+export interface HideSeekSnap {
+  /** Chercheur de la manche. */
+  sk: PlayerSlot;
+  st: HideSeekStep;
+  /** Déguisement du joueur caché (index dans le catalogue de l'arène). */
+  d: number;
+  /** Recharge restante du bouton de déguisement (s) ; envoyée au joueur caché seulement. */
+  cd: number;
+  /** Heure serveur du prochain indice (0 : aucun). */
+  nh: number;
+}
+
+/** Indice du cache-cache : une onde part de la position du joueur caché (diffusé aux deux joueurs). */
+export interface HintEvent {
+  /** Position des pieds du joueur caché. */
+  pos: [number, number, number];
+  /** Numéro de l'indice dans la manche (à partir de 1). */
+  n: number;
+}
+
+/** Étape d'un tour de chasse. */
+export type HuntStep = 'hide' | 'aim' | 'result';
+
+/** État du tour de chasse. */
+export interface HuntSnap {
+  /** Chasseur de ce tour. */
+  sh: PlayerSlot;
+  st: HuntStep;
+  /** Numéro du tour (à partir de 0) et nombre maximal de tours. */
+  n: number;
+  m: number;
+  /** Trous dans les murets, à plat : [muret, x, y, muret, x, y, …] dans l'ordre. */
+  h: number[];
+}
+
+/** Résultat d'un tour de chasse (diffusé aux deux joueurs). */
+export interface HuntEvent {
+  turn: number;
+  shooter: PlayerSlot;
+  /** Partie touchée (null : manqué ou temps écoulé). */
+  part: HuntPart | null;
+  points: number;
+  /** Point d'impact sur la proie. */
+  at: [number, number, number] | null;
+  /** Le chasseur n'a pas tiré à temps. */
+  timeout: boolean;
+}
+
+/** Zone de contrôle : centre (sol), rayon, occupation et prochain déplacement. */
+export interface ZoneSnap {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  /** -1 : libre, 0/1 : tenue par ce joueur, 2 : contestée. */
+  s: -1 | 0 | 1 | 2;
+  /** Heure serveur du prochain déplacement. */
+  n: number;
 }
 
 /** Tir d'un joueur, diffusé à l'adversaire pour les effets visuels. */
@@ -147,6 +268,30 @@ export interface HitEvent {
   /** Point d'impact sur la cible. */
   at: [number, number, number];
   weapon: number;
+  /** La cible avait son Blindage actif (dégâts réduits). */
+  armored?: boolean;
+}
+
+/** Déclenchement d'un atout (diffusé aux deux joueurs). */
+export interface AbilityEvent {
+  slot: PlayerSlot;
+  cls: ClassId;
+  pos: [number, number, number];
+  /** Fin de l'atout (false au déclenchement). */
+  ended: boolean;
+}
+
+/** Signal du radar sonore (envoyé uniquement au joueur Support dont l'atout est actif). */
+export interface PingEvent {
+  kind: 'step' | 'shot' | 'grenade';
+  pos: [number, number, number];
+}
+
+export interface PickupEvent {
+  slot: PlayerSlot;
+  id: number;
+  pos: [number, number, number];
+  heal: number;
 }
 
 export interface ExplosionEvent {
@@ -184,6 +329,9 @@ export interface ClientToServerEvents {
   'room:leave': (ack?: (res: AckResult) => void) => void;
   'room:ready': (payload: { ready: boolean }) => void;
   'room:map': (payload: { mapId: string }) => void;
+  /** Choix de sa classe (dans le salon). */
+  'room:class': (payload: { cls: ClassId }) => void;
+  'room:mode': (payload: { mode: ModeId }) => void;
   'room:rematch': () => void;
   /** Après un match : retour au salon des deux joueurs (pour changer d'arène). */
   'room:lobby': () => void;
@@ -201,5 +349,10 @@ export interface ServerToClientEvents {
   hit: (ev: HitEvent) => void;
   explosion: (ev: ExplosionEvent) => void;
   feed: (ev: KillFeedEvent) => void;
+  ability: (ev: AbilityEvent) => void;
+  ping: (ev: PingEvent) => void;
+  pickup: (ev: PickupEvent) => void;
   notice: (payload: { message: string }) => void;
+  hunt: (ev: HuntEvent) => void;
+  hint: (ev: HintEvent) => void;
 }

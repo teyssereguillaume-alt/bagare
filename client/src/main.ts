@@ -2,11 +2,13 @@
  * Point d'entrée du client : assemble le réseau, le moteur de jeu et les
  * écrans (menu, salon, combat, résultats, pause, paramètres).
  */
+import { isClassId, type ClassId } from '@shared/constants/classes';
 import '@fontsource/luckiest-guy/latin-400.css';
 import '@fontsource/fredoka/latin-500.css';
 import '@fontsource/fredoka/latin-600.css';
 import '@fontsource/fredoka/latin-700.css';
 import './styles/main.css';
+import { mapForMode } from '@shared/maps';
 import type { RoomStateDTO } from '@shared/types/protocol';
 import { AudioEngine } from './game/Audio';
 import { Game } from './game/Game';
@@ -115,6 +117,11 @@ async function boot(): Promise<void> {
   const lobby = new Lobby({
     ready: (r) => socket.setReady(r),
     selectMap: (id) => socket.setMap(id),
+    selectMode: (mode) => socket.setMode(mode),
+    selectClass: (cls) => {
+      saveClass(cls);
+      socket.setClass(cls);
+    },
     leave: () => void leaveRoom(),
     copied: (ok) => toasts.show(ok ? 'Copié dans le presse-papiers !' : 'Copie impossible : sélectionne le code manuellement.', ok ? 'ok' : 'error'),
     click: () => audio.click(),
@@ -164,15 +171,20 @@ async function boot(): Promise<void> {
   function routeByState(s: RoomStateDTO): void {
     results.track(s);
     if (s.phase === 'lobby') {
-      if (screen !== 'lobby') showScreen('lobby');
+      if (screen !== 'lobby') {
+        showScreen('lobby');
+        // Classe préférée (mémorisée) appliquée en arrivant dans le salon.
+        const pref = loadClass();
+        if (pref && s.players[s.you]?.cls !== pref) socket.setClass(pref);
+      }
       lobby.update(s);
       // Aperçu de l'arène choisie derrière le salon.
-      game?.setMap(s.mapId);
+      game?.setMap(mapForMode(s.mapId, s.mode).id);
       return;
     }
     if (screen !== 'game') {
       showScreen('game');
-      game?.setMap(s.mapId);
+      game?.setMap(mapForMode(s.mapId, s.mode).id);
       game?.enterMatch(s);
       pause.hide();
       input.requestLock();
@@ -230,6 +242,11 @@ async function boot(): Promise<void> {
   socket.socket.on('hit', (e) => game?.onHit(e));
   socket.socket.on('explosion', (e) => game?.onExplosion(e));
   socket.socket.on('feed', (e) => game?.onFeed(e));
+  socket.socket.on('ability', (e) => game?.onAbility(e));
+  socket.socket.on('ping', (e) => game?.onPing(e));
+  socket.socket.on('pickup', (e) => game?.onPickup(e));
+  socket.socket.on('hunt', (e) => game?.onHunt(e));
+  socket.socket.on('hint', (e) => game?.onHint(e));
 
   // Synchronisation d'horloge
   window.setInterval(() => {
@@ -278,6 +295,9 @@ async function boot(): Promise<void> {
     info: () => game?.debugInfo(),
     view: (pos: [number, number, number] | null, target: [number, number, number] = [0, 0, 0]) => game?.debugView(pos ? { pos, target } : null),
     room: () => room,
+    gearPreview: (on: boolean) => game?.debugGearPreview(on),
+    look: (pitch: number, yaw?: number) => game?.debugLook(pitch, yaw),
+    markers: (points: [number, number, number][] | null) => game?.debugMarkers(points),
     socketId: () => socket.socket.id,
   };
 
@@ -287,3 +307,22 @@ async function boot(): Promise<void> {
 }
 
 void boot();
+
+const CLASS_KEY = 'duelzone.class';
+
+function loadClass(): ClassId | null {
+  try {
+    const v = localStorage.getItem(CLASS_KEY);
+    return v && isClassId(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveClass(cls: ClassId): void {
+  try {
+    localStorage.setItem(CLASS_KEY, cls);
+  } catch {
+    /* stockage indisponible : sans conséquence */
+  }
+}

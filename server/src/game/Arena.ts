@@ -1,32 +1,51 @@
 /**
  * Simulation autoritaire d'une arène pour une salle : déplacements, tirs,
- * projectiles, dégâts. Ne gère pas les manches (voir rooms/Room.ts).
+ * projectiles, grenades, atouts de classe, trousses de soin, dégâts.
+ * Ne gère pas les manches (voir rooms/Room.ts).
  */
+import { ARMOR_DAMAGE_FACTOR, RADAR_STEP_DISTANCE, classIndex, getClass } from '@shared/constants/classes';
 import {
   CENTER_TO_FEET,
+  EYE_HEIGHT,
+  GRENADE,
   LAG_COMP_MAX_MS,
   MAX_HEALTH,
   MAX_HORIZONTAL_SPEED,
+  MEDKIT,
   SIM_DT,
 } from '@shared/constants/game';
-import { WEAPONS } from '@shared/constants/weapons';
+import { HIDESEEK } from '@shared/constants/hideseek';
+import { HUNT, STANCE, type HuntPart } from '@shared/constants/hunt';
+import { WEAPONS, effectiveSpread } from '@shared/constants/weapons';
+import { DEFAULT_MODE, ZONE, getMode, startWeapon, type ModeConfig } from '@shared/constants/modes';
 import type { MapDef } from '@shared/maps/types';
-import { rayPlayer, type Vec3 } from '@shared/sim/hitbox';
+import { proneSamples, rayPlayer, rayProne, type Vec3 } from '@shared/sim/hitbox';
+import { createHuntWalls, type HuntHole, type HuntWall } from '@shared/sim/huntWall';
+import { disguisesFor, rayDisguise, type DisguiseDef } from '@shared/sim/disguise';
 import { PhysicsWorld } from '@shared/sim/physicsWorld';
 import { refillAmmo } from '@shared/sim/state';
 import { aimDirection, stepPlayer } from '@shared/sim/step';
 import {
+  KEY,
   SNAP_FLAG,
+  type AbilityEvent,
   type ExplosionEvent,
+  type HuntSnap,
+  type HideSeekSnap,
+  type HideSeekStep,
+  type HuntStep,
   type InputCmd,
+  type PickupEvent,
+  type PingEvent,
   type PlayerSlot,
   type PlayerSnap,
   type ProjectileSnap,
   type ShotEvent,
   type Snapshot,
+  type ZoneSnap,
 } from '@shared/types/protocol';
 import { shotRandom } from '@shared/sim/spread';
-import { eyePosition, explosionDamage, resolveHitscan } from './Combat';
+import { eyePosition, explosionDamage, resolveHitscan, spreadDirection } from './Combat';
 import { LagHistory } from './LagHistory';
 import { ServerPlayer } from './ServerPlayer';
 
@@ -38,13 +57,52 @@ export interface DamageInfo {
   weapon: number;
   from: Vec3;
   at: Vec3;
+  armored?: boolean;
 }
 
 export interface ArenaEvents {
   shot(ev: ShotEvent): void;
   damage(info: DamageInfo, killed: boolean): void;
   explosion(ev: ExplosionEvent): void;
+  ability(ev: AbilityEvent): void;
+  ping(to: PlayerSlot, ev: PingEvent): void;
+  pickup(ev: PickupEvent): void;
+  /** Chasse : la balle du chasseur a été résolue. */
+  huntShot?(r: HuntShotResult): void;
 }
+
+export interface HuntShotResult {
+  shooter: PlayerSlot;
+  part: HuntPart | null;
+  points: number;
+  at: Vec3 | null;
+  holes: HuntHole[];
+}
+
+/** État du cache-cache dans l'arène (manche en cours). */
+export interface HideSeekState {
+  seeker: PlayerSlot;
+  step: HideSeekStep;
+  /** Déguisement du joueur caché (index dans le catalogue de l'arène). */
+  disguise: number;
+  /** Heure serveur à laquelle le bouton de déguisement est de nouveau disponible. */
+  disguiseReadyAt: number;
+  /** Heure serveur du prochain indice (0 : aucun) et nombre d'indices donnés. */
+  nextHint: number;
+  hints: number;
+}
+
+/** État du mode Chasse dans l'arène (murets, trous, tour en cours). */
+export interface HuntState {
+  walls: [HuntWall, HuntWall];
+  holes: HuntHole[];
+  shooter: PlayerSlot;
+  step: HuntStep;
+  turn: number;
+}
+
+/** Coordonnée arrondie au millimètre (identique côté client après transmission). */
+const mm = (v: number): number => Math.round(v * 1000) / 1000;
 
 interface Projectile {
   id: number;
@@ -55,20 +113,65 @@ interface Projectile {
   weapon: number;
 }
 
+interface Grenade {
+  id: number;
+  owner: PlayerSlot;
+  pos: Vec3;
+  vel: Vec3;
+  age: number;
+}
+
+interface Medkit {
+  id: number;
+  pos: Vec3;
+  /** Horloge de l'arène à laquelle la trousse réapparaît (0 : disponible). */
+  respawnAt: number;
+}
+
+interface BlastConfig {
+  splashRadius: number;
+  splashDamage: number;
+  directDamage: number;
+  selfDamageFactor: number;
+}
+
 const OTHER: Record<PlayerSlot, PlayerSlot> = { 0: 1, 1: 0 };
+/** Arme du mode Chasse : le sniper. */
+const HUNT_WEAPON = 3;
 
 export class Arena {
   readonly physics: PhysicsWorld;
   readonly players: [ServerPlayer, ServerPlayer] = [new ServerPlayer(0), new ServerPlayer(1)];
   readonly history = new LagHistory();
   private projectiles: Projectile[] = [];
+  private grenades: Grenade[] = [];
+  private medkits: Medkit[] = [];
   private nextProjectileId = 1;
+  private nextMedkitId = 1;
   /** Mort subite : toute touche est fatale. */
   oneHitKill = false;
   /** Les dégâts sont-ils actifs (désactivés entre les manches). */
   damageEnabled = false;
   /** Tirage imposé (tests) ; sinon dispersion déterministe partagée avec le client. */
   private rand: (() => number) | null = null;
+  /** Tirage des emplacements de trousses de soin (remplaçable dans les tests). */
+  private medkitRand: () => number = Math.random;
+  /** Règles du mode de jeu en cours. */
+  mode: ModeConfig = getMode(DEFAULT_MODE);
+  /** Facteur des durées (tests accélérés). */
+  timeScale = 1;
+  /** Horloge de l'arène (s), arrêtée quand les dégâts sont désactivés. */
+  private clock = 0;
+  /** Roi de la colline : centre de la zone (sol) et heure serveur du prochain déplacement. */
+  zone: { pos: Vec3; next: number } | null = null;
+  /** Mode Chasse (null dans les autres modes). */
+  hunt: HuntState | null = null;
+  /** Cache-cache (null dans les autres modes). */
+  hideSeek: HideSeekState | null = null;
+  /** Tirage des déguisements (remplaçable dans les tests). */
+  disguiseRandom: () => number = Math.random;
+  /** Horloge serveur du dernier tick (délais du cache-cache). */
+  private now = 0;
 
   constructor(
     readonly map: MapDef,
@@ -80,6 +183,237 @@ export class Arena {
   /** Permet des tests déterministes. */
   setRandom(fn: () => number): void {
     this.rand = fn;
+  }
+
+  setMedkitRandom(fn: () => number): void {
+    this.medkitRand = fn;
+  }
+
+  /** Début de match : grenades rendues. */
+  resetForMatch(): void {
+    for (const p of this.players) p.grenades = this.mode.hunt || this.mode.hideSeek ? 0 : GRENADE.perMatch;
+    this.hideSeek = null;
+    this.hunt = this.mode.hunt ? { walls: createHuntWalls(), holes: [], shooter: 0, step: 'hide', turn: 0 } : null;
+  }
+
+  // ------------------------------------------------------------------ Cache-cache
+  /** Catalogue des déguisements de l'arène. */
+  get disguises(): readonly DisguiseDef[] {
+    return disguisesFor(this.map);
+  }
+
+  get hider(): ServerPlayer | null {
+    return this.hideSeek ? this.players[OTHER[this.hideSeek.seeker]] : null;
+  }
+
+  /** Tire un déguisement au hasard, différent de `except`. */
+  private randomDisguise(except: number): number {
+    const n = this.disguises.length;
+    if (n <= 1) return 0;
+    let k = Math.min(n - 2, Math.floor(this.disguiseRandom() * (n - 1)));
+    if (except >= 0 && k >= except) k++;
+    return Math.min(n - 1, Math.max(0, k));
+  }
+
+  /**
+   * Nouvelle manche de cache-cache (après resetForRound) : le joueur caché
+   * reçoit un déguisement au hasard et perd ses armes ; le chercheur n'a pas
+   * de lance-roquettes.
+   */
+  setHideSeekRound(seeker: PlayerSlot, nowMs: number): void {
+    if (!this.mode.hideSeek) return;
+    this.hideSeek = { seeker, step: 'hide', disguise: this.randomDisguise(-1), disguiseReadyAt: nowMs, nextHint: 0, hints: 0 };
+    for (const p of this.players) {
+      const s = p.sim;
+      if (p.slot === seeker) {
+        s.stance = STANCE.free;
+        const banned = HIDESEEK.bannedWeapon;
+        s.mag[banned] = 0;
+        s.reserve[banned] = 0;
+        if (s.weapon === banned) s.weapon = 1;
+      } else {
+        s.stance = STANCE.prop;
+        s.aiming = false;
+      }
+    }
+    this.applyHideSeekStep();
+  }
+
+  setHideSeekStep(step: HideSeekStep, nowMs: number): void {
+    const h = this.hideSeek;
+    if (!h) return;
+    h.step = step;
+    if (step === 'seek') {
+      h.nextHint = nowMs + HIDESEEK.hintEvery * 1000 * this.timeScale;
+      h.hints = 0;
+    }
+    this.applyHideSeekStep();
+  }
+
+  /** Gel selon l'étape : pendant « hide », seul le joueur caché bouge (le chercheur a les yeux bandés). */
+  applyHideSeekStep(): void {
+    const h = this.hideSeek;
+    if (!h) return;
+    for (const p of this.players) {
+      p.sim.frozen = p.slot === h.seeker && h.step === 'hide';
+      if (p.sim.frozen) p.sim.aiming = false;
+    }
+    this.damageEnabled = h.step === 'seek';
+  }
+
+  /** Décale les échéances du cache-cache (reprise après une pause). */
+  shiftHideSeek(ms: number): void {
+    const h = this.hideSeek;
+    if (!h) return;
+    h.disguiseReadyAt += ms;
+    if (h.nextHint > 0) h.nextHint += ms;
+  }
+
+  /** Touche E du joueur caché : nouveau déguisement au hasard (recharge de 30 s). */
+  private tryDisguise(p: ServerPlayer): void {
+    const h = this.hideSeek!;
+    if (p.slot === h.seeker || !this.canAct(p) || this.now < h.disguiseReadyAt) return;
+    h.disguise = this.randomDisguise(h.disguise);
+    h.disguiseReadyAt = this.now + HIDESEEK.disguiseCooldown * 1000 * this.timeScale;
+  }
+
+  /** Hitbox du joueur caché : celle de son déguisement, à sa position (compensée) du moment du tir. */
+  private disguiseHitTest(pos: Vec3, yaw: number): (o: Vec3, d: Vec3, max: number) => { dist: number; head: boolean } | null {
+    const def = this.disguises[this.hideSeek!.disguise]!;
+    const feet: Vec3 = [pos[0], pos[1] - CENTER_TO_FEET, pos[2]];
+    return (o, d, max) => {
+      const t = rayDisguise(o, d, max, feet, yaw, def);
+      return t >= 0 ? { dist: t, head: false } : null;
+    };
+  }
+
+  private hideSeekSnap(forSlot: PlayerSlot | null, nowMs: number): HideSeekSnap | null {
+    const h = this.hideSeek;
+    if (!h) return null;
+    const cd = forSlot !== null && forSlot !== h.seeker ? Math.max(0, (h.disguiseReadyAt - nowMs) / 1000 / this.timeScale) : 0;
+    // Le chercheur ne connaît pas le déguisement tant qu'il n'a pas vu le joueur caché.
+    const mine = forSlot !== null && forSlot !== h.seeker;
+    return { sk: h.seeker, st: h.step, d: mine ? h.disguise : -1, cd: Math.round(cd * 10) / 10, nh: h.nextHint };
+  }
+
+  // ------------------------------------------------------------------ Chasse
+  /**
+   * Nouveau tour de chasse : le chasseur se relève (une seule balle), la proie
+   * se met à quatre pattes. Étape « hide » : seule la proie peut bouger.
+   */
+  setHuntTurn(turn: number, shooter: PlayerSlot): void {
+    const h = this.hunt;
+    if (!h) return;
+    h.turn = turn;
+    h.shooter = shooter;
+    h.step = 'hide';
+    for (const p of this.players) {
+      const s = p.sim;
+      s.aiming = false;
+      s.sprinting = false;
+      s.reload = 0;
+      s.cooldown = 0;
+      s.switchT = 0;
+      if (p.slot === shooter) {
+        s.stance = STANCE.hunter;
+        s.weapon = HUNT_WEAPON;
+        s.mag[HUNT_WEAPON] = 1;
+        s.reserve[HUNT_WEAPON] = 0;
+      } else {
+        s.stance = STANCE.prone;
+        p.huntSeen = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
+      }
+    }
+    this.applyHuntStep();
+  }
+
+  setHuntStep(step: HuntStep): void {
+    if (!this.hunt) return;
+    this.hunt.step = step;
+    this.applyHuntStep();
+  }
+
+  /** Gel selon l'étape : le chasseur ne bouge qu'en « aim », la proie jusqu'au résultat. */
+  applyHuntStep(): void {
+    const h = this.hunt;
+    if (!h) return;
+    for (const p of this.players) {
+      p.sim.frozen = p.slot === h.shooter ? h.step !== 'aim' : h.step === 'result';
+      if (p.sim.frozen) p.sim.aiming = false;
+    }
+    this.damageEnabled = h.step === 'aim';
+  }
+
+  /** La proie est-elle visible depuis les yeux du chasseur (au-dessus du muret ou par un trou) ? */
+  huntVisible(viewer: PlayerSlot, target: PlayerSlot): boolean {
+    const h = this.hunt;
+    const t = this.players[target].sim;
+    if (!h || t.stance !== STANCE.prone) return true;
+    const eye = eyePosition(this.players[viewer].sim);
+    for (const sp of proneSamples([t.x, t.y, t.z], t.yaw)) {
+      if (h.walls[0].blocks(eye, sp) || h.walls[1].blocks(eye, sp)) continue;
+      if (this.physics.lineOfSight(eye, sp)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Tir du chasseur : la balle traverse les murets (en y perçant un trou) et
+   * touche la proie selon sa silhouette à quatre pattes (compensation de latence).
+   */
+  private fireHunt(p: ServerPlayer, weaponSlot: number, inputSeq: number, renderTime: number | undefined, nowMs: number): void {
+    const h = this.hunt!;
+    if (h.step !== 'aim' || p.slot !== h.shooter) return;
+    const weapon = WEAPONS[weaponSlot]!;
+    const targetSlot = OTHER[p.slot];
+    const target = this.players[targetSlot];
+    const latest = this.history.latestTime;
+    const rt =
+      renderTime !== undefined && Number.isFinite(renderTime) ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime)) : nowMs;
+    const tpos = rt < latest ? (this.history.sample(targetSlot, rt) ?? this.pos(targetSlot)) : this.pos(targetSlot);
+    const tyaw = rt < latest ? (this.history.sampleYaw(targetSlot, rt) ?? target.sim.yaw) : target.sim.yaw;
+
+    const origin = eyePosition(p.sim);
+    const aim = aimDirection(p.sim.yaw, p.sim.pitch) as Vec3;
+    const spread = effectiveSpread(weapon, p.sim.aiming, Math.hypot(p.sim.vx, p.sim.vz), p.sim.grounded);
+    const dir = spreadDirection(aim, spread, this.rand ?? shotRandom(inputSeq)) as Vec3;
+    const world = this.physics.raycast(origin, dir, weapon.rangeMax);
+    let end = world ? world.dist : weapon.rangeMax;
+    const hit = target.sim.stance === STANCE.prone ? rayProne(origin, dir, end, tpos, tyaw) : null;
+    if (hit) end = hit.dist;
+    const endPoint: Vec3 = [origin[0] + dir[0] * end, origin[1] + dir[1] * end, origin[2] + dir[2] * end];
+
+    // Trous : chaque muret traversé avant le point d'arrivée de la balle.
+    const holes: HuntHole[] = [];
+    h.walls.forEach((w, i) => {
+      const t = w.crossing(origin, dir, end);
+      if (t < 0) return;
+      const x = mm(origin[0] + dir[0] * t);
+      const y = mm(origin[1] + dir[1] * t);
+      if (!w.contains(x, y)) return;
+      if (w.punch(x, y) > 0) {
+        const hole: HuntHole = [i, x, y];
+        h.holes.push(hole);
+        holes.push(hole);
+      }
+    });
+
+    this.events.shot({ shooter: p.slot, weapon: weaponSlot, origin, ends: [endPoint], hits: [hit !== null] });
+    this.events.huntShot?.({
+      shooter: p.slot,
+      part: hit ? hit.part : null,
+      points: hit ? HUNT.points[hit.part] : 0,
+      at: hit ? endPoint : null,
+      holes,
+    });
+  }
+
+  private huntSnap(): HuntSnap | null {
+    const h = this.hunt;
+    if (!h) return null;
+    const flat: number[] = [];
+    for (const [w, x, y] of h.holes) flat.push(w, x, y);
+    return { sh: h.shooter, st: h.step, n: h.turn, m: HUNT.maxTurns, h: flat };
   }
 
   /** Place les joueurs pour une nouvelle manche. */
@@ -100,13 +434,118 @@ export class Arena {
       s.aiming = false;
       s.sprinting = false;
       s.grounded = false;
-      s.weapon = 1;
+      s.lockedWeapon = startWeapon(this.mode);
+      s.weapon = s.lockedWeapon >= 0 ? s.lockedWeapon : 1;
+      s.stance = STANCE.free;
       refillAmmo(s);
       p.hp = MAX_HEALTH;
+      p.abilityT = 0;
+      p.abilityCd = 0;
+      p.ghost = null;
+      p.radarStep = 0;
+      if (GRENADE.refillEachRound) p.grenades = GRENADE.perMatch;
     }
     this.projectiles = [];
+    this.grenades = [];
     this.history.clear();
-    this.oneHitKill = false;
+    this.oneHitKill = this.mode.oneHitKill;
+    this.placeMedkits();
+  }
+
+  /**
+   * Réapparition (modes continus) : au point d'apparition le plus éloigné de
+   * l'adversaire, de préférence hors de sa vue. Vie et munitions rechargées,
+   * arme imposée conservée.
+   */
+  respawn(slot: PlayerSlot): void {
+    const p = this.players[slot];
+    const foe = this.players[OTHER[slot]].sim;
+    const foeEye: Vec3 = [foe.x, foe.y - CENTER_TO_FEET + EYE_HEIGHT, foe.z];
+    let best: { pos: Vec3; yaw: number } | null = null;
+    let bestScore = -Infinity;
+    for (const pair of this.map.spawns) {
+      for (const sp of [pair.a, pair.b]) {
+        const d = Math.hypot(sp.pos[0] - foe.x, sp.pos[2] - foe.z);
+        const eye: Vec3 = [sp.pos[0], sp.pos[1] - CENTER_TO_FEET + EYE_HEIGHT, sp.pos[2]];
+        const dir: Vec3 = [foeEye[0] - eye[0], foeEye[1] - eye[1], foeEye[2] - eye[2]];
+        const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+        const wall = this.physics.raycast(eye, [dir[0] / len, dir[1] / len, dir[2] / len], len);
+        const hidden = wall !== null && wall.dist < len - 0.5;
+        const score = d + (hidden ? 100 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = { pos: sp.pos, yaw: sp.yaw };
+        }
+      }
+    }
+    if (!best) return;
+    const s = p.sim;
+    s.x = best.pos[0];
+    s.y = best.pos[1];
+    s.z = best.pos[2];
+    s.vx = s.vy = s.vz = 0;
+    s.yaw = best.yaw;
+    s.pitch = 0;
+    s.alive = true;
+    s.frozen = false;
+    s.aiming = false;
+    s.sprinting = false;
+    s.grounded = false;
+    refillAmmo(s);
+    s.weapon = s.lockedWeapon >= 0 ? s.lockedWeapon : 1;
+    p.hp = MAX_HEALTH;
+    p.ghost = null;
+    p.abilityT = 0;
+    p.radarStep = 0;
+  }
+
+  /** Course aux armes : impose une nouvelle arme (chargée) au joueur. */
+  setLockedWeapon(slot: PlayerSlot, weapon: number): void {
+    const s = this.players[slot].sim;
+    if (s.lockedWeapon === weapon) return;
+    s.lockedWeapon = weapon;
+    if (weapon < 0) return;
+    const w = WEAPONS[weapon]!;
+    s.mag[weapon] = w.magSize;
+    s.reserve[weapon] = w.reserve;
+    if (s.weapon !== weapon) {
+      s.weapon = weapon;
+      s.switchT = w.switchTime;
+      s.reload = 0;
+      s.cooldown = 0;
+      s.aiming = false;
+    }
+  }
+
+  /** Occupation de la zone : -1 libre, 0/1 tenue par ce joueur, 2 contestée. */
+  zoneHolder(): -1 | 0 | 1 | 2 {
+    if (!this.zone) return -1;
+    const inside = this.players.filter((p) => {
+      if (!p.sim.alive) return false;
+      const feet = p.sim.y - CENTER_TO_FEET - this.zone!.pos[1];
+      return Math.hypot(p.sim.x - this.zone!.pos[0], p.sim.z - this.zone!.pos[2]) <= ZONE.radius && feet > -0.6 && feet < ZONE.height;
+    });
+    if (inside.length === 2) return 2;
+    return inside.length === 1 ? inside[0]!.slot : -1;
+  }
+
+  /** Tire au sort les trousses de soin de la manche (par paires symétriques). */
+  private placeMedkits(): void {
+    this.medkits = [];
+    if (!this.mode.medkits) return;
+    const half = this.map.medkitSpots.slice();
+    const pairs = Math.min(half.length, Math.floor(MEDKIT.perRound / 2));
+    for (let n = 0; n < pairs; n++) {
+      const k = Math.min(half.length - 1, Math.floor(this.medkitRand() * half.length));
+      const s = half.splice(k, 1)[0]!;
+      this.medkits.push({ id: this.nextMedkitId++, pos: [s[0], s[1], s[2]], respawnAt: 0 });
+      this.medkits.push({ id: this.nextMedkitId++, pos: [-s[0], s[1], -s[2]], respawnAt: 0 });
+    }
+  }
+
+  /** Emplacements actuels des trousses (tests, supervision). */
+  get medkitPositions(): Vec3[] {
+    return this.medkits.filter((m) => m.respawnAt === 0).map((m) => [...m.pos] as Vec3);
   }
 
   setFrozen(frozen: boolean): void {
@@ -119,6 +558,7 @@ export class Arena {
 
   /** Avance la simulation d'un tick serveur. Renvoie les joueurs morts pendant ce tick. */
   tick(nowMs: number, elapsedMs: number): PlayerSlot[] {
+    this.now = nowMs;
     const [a, b] = this.players;
     a.refill(elapsedMs);
     b.refill(elapsedMs);
@@ -130,7 +570,12 @@ export class Arena {
       if (ib) this.processInput(b, ib, nowMs);
       if (!ia && !ib) break;
     }
-    this.updateProjectiles(elapsedMs / 1000, nowMs);
+    const dt = elapsedMs / 1000;
+    if (this.damageEnabled) this.clock += dt;
+    this.updateProjectiles(dt, nowMs);
+    this.updateGrenades(dt);
+    this.updateAbilities(dt);
+    this.updateMedkits();
 
     const dead: PlayerSlot[] = [];
     for (const p of this.players) {
@@ -149,14 +594,19 @@ export class Arena {
           true,
         );
       }
+      if (!p.sim.alive && p.abilityT > 0) this.endAbility(p);
     }
-    this.history.record(nowMs, this.pos(0), this.pos(1));
+    this.history.record(nowMs, this.pos(0), this.pos(1), [a.sim.yaw, b.sim.yaw]);
     return dead;
   }
 
   private pos(slot: PlayerSlot): Vec3 {
     const s = this.players[slot].sim;
     return [s.x, s.y, s.z];
+  }
+
+  private canAct(p: ServerPlayer): boolean {
+    return p.sim.alive && !p.sim.frozen;
   }
 
   private processInput(p: ServerPlayer, cmd: InputCmd, nowMs: number): void {
@@ -172,10 +622,75 @@ export class Arena {
       p.sim.z = before.z;
     }
     if (res.fired) this.fire(p, res.weapon, cmd.s, cmd.rt, nowMs);
+
+    // Appuis (front montant) : atout et grenade.
+    const pressed = cmd.k & ~p.prevKeys;
+    p.prevKeys = cmd.k;
+    if (pressed & KEY.ability) this.tryAbility(p);
+    if (pressed & KEY.grenade) this.throwGrenade(p);
+
+    // Radar sonore de l'adversaire : bruits de pas.
+    const watcher = this.players[OTHER[p.slot]];
+    if (watcher.cls === 'support' && watcher.abilityT > 0 && p.sim.alive && p.sim.grounded && moved > 0) {
+      p.radarStep += Math.min(moved, 1);
+      if (p.radarStep >= RADAR_STEP_DISTANCE) {
+        p.radarStep = 0;
+        this.events.ping(watcher.slot, { kind: 'step', pos: [p.sim.x, p.sim.y - CENTER_TO_FEET, p.sim.z] });
+      }
+    }
   }
 
+  // ------------------------------------------------------------------ Atouts
+  private tryAbility(p: ServerPlayer): void {
+    if (this.hideSeek) {
+      this.tryDisguise(p);
+      return;
+    }
+    // Chasse : pas d'atout (le radar ou le camouflage fausseraient le jeu).
+    if (this.hunt || !this.canAct(p) || p.abilityT > 0 || p.abilityCd > 0) return;
+    const cfg = getClass(p.cls);
+    p.abilityT = cfg.duration;
+    if (p.cls === 'stealth') {
+      const s = p.sim;
+      p.ghost = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
+    }
+    if (p.cls === 'support') this.players[OTHER[p.slot]].radarStep = RADAR_STEP_DISTANCE; // premier pas signalé tout de suite
+    this.events.ability({ slot: p.slot, cls: p.cls, pos: this.pos(p.slot), ended: false });
+  }
+
+  private endAbility(p: ServerPlayer): void {
+    p.abilityT = 0;
+    p.ghost = null;
+    p.abilityCd = getClass(p.cls).cooldown;
+    this.events.ability({ slot: p.slot, cls: p.cls, pos: this.pos(p.slot), ended: true });
+  }
+
+  /** Les durées sont décomptées par le serveur (pas par les entrées du client). */
+  private updateAbilities(dt: number): void {
+    for (const p of this.players) {
+      if (p.sim.frozen) continue;
+      if (p.abilityT > 0) {
+        p.abilityT -= dt;
+        if (p.abilityT <= 0) this.endAbility(p);
+      } else if (p.abilityCd > 0) {
+        p.abilityCd = Math.max(0, p.abilityCd - dt);
+      }
+    }
+  }
+
+  private radarPing(source: ServerPlayer, kind: PingEvent['kind'], pos: Vec3): void {
+    const watcher = this.players[OTHER[source.slot]];
+    if (watcher.cls === 'support' && watcher.abilityT > 0) this.events.ping(watcher.slot, { kind, pos });
+  }
+
+  // ------------------------------------------------------------------ Tirs
   private fire(p: ServerPlayer, weaponSlot: number, inputSeq: number, renderTime: number | undefined, nowMs: number): void {
+    if (this.hunt) {
+      this.fireHunt(p, weaponSlot, inputSeq, renderTime, nowMs);
+      return;
+    }
     const weapon = WEAPONS[weaponSlot]!;
+    this.radarPing(p, 'shot', eyePosition(p.sim));
     if (weapon.kind === 'projectile' && weapon.projectile) {
       const dir = aimDirection(p.sim.yaw, p.sim.pitch) as Vec3;
       const eye = eyePosition(p.sim);
@@ -205,7 +720,16 @@ export class Arena {
           : nowMs;
       targetPos = rt < latest ? this.history.sample(targetSlot, rt) : this.pos(targetSlot);
     }
-    const r = resolveHitscan(this.physics, p.sim, weapon, targetPos, this.rand ?? shotRandom(inputSeq));
+    let hitTest: ((o: Vec3, d: Vec3, max: number) => { dist: number; head: boolean } | null) | undefined;
+    if (this.hideSeek && targetPos) {
+      // Le joueur caché n'a pas de silhouette : seule la hitbox de son déguisement compte.
+      const latest = this.history.latestTime;
+      const rt =
+        renderTime !== undefined && Number.isFinite(renderTime) ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime)) : nowMs;
+      const yaw = rt < latest ? (this.history.sampleYaw(targetSlot, rt) ?? target.sim.yaw) : target.sim.yaw;
+      hitTest = target.sim.stance === STANCE.prop ? this.disguiseHitTest(targetPos, yaw) : () => null;
+    }
+    const r = resolveHitscan(this.physics, p.sim, weapon, targetPos, this.rand ?? shotRandom(inputSeq), hitTest);
     this.events.shot({
       shooter: p.slot,
       weapon: weaponSlot,
@@ -224,17 +748,37 @@ export class Arena {
         at: r.hitPoint,
       });
     }
+    // Cache-cache : un tir qui ne touche pas le joueur caché coûte de la vie au chercheur.
+    if (this.hideSeek && this.damageEnabled && p.slot === this.hideSeek.seeker && r.totalDamage === 0) {
+      this.applyDamage({
+        attacker: null,
+        victim: p.slot,
+        damage: HIDESEEK.missPenalty,
+        headshot: false,
+        weapon: weaponSlot,
+        from: r.origin,
+        at: r.origin,
+      });
+    }
   }
 
   private applyDamage(info: DamageInfo): void {
     const victim = this.players[info.victim];
     if (!this.damageEnabled || !victim.sim.alive || victim.hp <= 0) return;
-    const dmg = this.oneHitKill ? victim.hp : Math.min(victim.hp, info.damage);
+    const armored = victim.cls === 'action' && victim.abilityT > 0;
+    let dmg: number;
+    if (armored) {
+      // Blindage : dégâts réduits, y compris en mort subite (pas d'élimination en un coup).
+      dmg = Math.min(victim.hp, Math.max(1, Math.round(info.damage * ARMOR_DAMAGE_FACTOR)));
+    } else {
+      dmg = this.oneHitKill ? victim.hp : Math.min(victim.hp, info.damage);
+    }
     if (dmg <= 0) return;
     victim.hp -= dmg;
-    this.events.damage({ ...info, damage: dmg }, victim.hp <= 0);
+    this.events.damage({ ...info, damage: dmg, armored }, victim.hp <= 0);
   }
 
+  // ------------------------------------------------------------------ Roquettes
   private updateProjectiles(dt: number, nowMs: number): void {
     if (this.projectiles.length === 0) return;
     const survivors: Projectile[] = [];
@@ -250,6 +794,7 @@ export class Arena {
         const dy = pr.vel[1] * h;
         const dz = pr.vel[2] * h;
         const len = Math.hypot(dx, dy, dz);
+        if (len < 1e-9) continue;
         const dir: Vec3 = [dx / len, dy / len, dz / len];
         const wall = this.physics.raycast(pr.pos, dir, len + cfg.radius);
         let hitDist = wall ? Math.max(0, wall.dist - cfg.radius) : Infinity;
@@ -265,7 +810,9 @@ export class Arena {
         }
         if (hitDist <= len) {
           const at: Vec3 = [pr.pos[0] + dir[0] * hitDist, pr.pos[1] + dir[1] * hitDist, pr.pos[2] + dir[2] * hitDist];
-          this.explode(pr, at, direct);
+          // Recule légèrement le centre pour éviter qu'il soit dans le mur.
+          const center: Vec3 = [at[0] - dir[0] * 0.15, at[1] - dir[1] * 0.15, at[2] - dir[2] * 0.15];
+          this.blast(pr.owner, pr.id, pr.weapon, center, cfg, direct);
           exploded = true;
         } else {
           pr.pos[0] += dx;
@@ -275,7 +822,7 @@ export class Arena {
         }
       }
       if (!exploded && pr.age >= cfg.lifetime) {
-        this.explode(pr, [...pr.pos] as Vec3, null);
+        this.blast(pr.owner, pr.id, pr.weapon, [...pr.pos] as Vec3, cfg, null);
         exploded = true;
       }
       if (!exploded) survivors.push(pr);
@@ -284,20 +831,99 @@ export class Arena {
     void nowMs;
   }
 
-  private explode(pr: Projectile, at: Vec3, direct: PlayerSlot | null): void {
-    const cfg = WEAPONS[pr.weapon]!.projectile!;
-    // Recule légèrement le centre pour éviter qu'il soit dans le mur.
-    const sp = Math.hypot(pr.vel[0], pr.vel[1], pr.vel[2]) || 1;
-    const center: Vec3 = [at[0] - (pr.vel[0] / sp) * 0.15, at[1] - (pr.vel[1] / sp) * 0.15, at[2] - (pr.vel[2] / sp) * 0.15];
-    this.events.explosion({ owner: pr.owner, projectileId: pr.id, pos: center, radius: cfg.splashRadius });
-    const shooterEye = eyePosition(this.players[pr.owner].sim);
+  // ------------------------------------------------------------------ Grenades
+  private throwGrenade(p: ServerPlayer): void {
+    if (this.hunt || !this.canAct(p) || p.grenades <= 0) return;
+    p.grenades--;
+    const dir = aimDirection(p.sim.yaw, p.sim.pitch) as Vec3;
+    const eye = eyePosition(p.sim);
+    const wall = this.physics.raycast(eye, dir, 0.7);
+    const startDist = wall ? Math.max(0, wall.dist - 0.2) : 0.5;
+    this.grenades.push({
+      id: this.nextProjectileId++,
+      owner: p.slot,
+      pos: [eye[0] + dir[0] * startDist, eye[1] + dir[1] * startDist - 0.1, eye[2] + dir[2] * startDist],
+      vel: [
+        dir[0] * GRENADE.throwSpeed + p.sim.vx * 0.5,
+        dir[1] * GRENADE.throwSpeed + GRENADE.throwLift,
+        dir[2] * GRENADE.throwSpeed + p.sim.vz * 0.5,
+      ],
+      age: 0,
+    });
+    this.radarPing(p, 'grenade', eye);
+  }
+
+  /** Vol balistique avec rebonds sur le décor ; explosion au bout du délai. */
+  private updateGrenades(dt: number): void {
+    if (this.grenades.length === 0) return;
+    const survivors: Grenade[] = [];
+    const steps = 4;
+    const h = dt / steps;
+    for (const g of this.grenades) {
+      for (let i = 0; i < steps; i++) {
+        g.vel[1] -= GRENADE.gravity * h;
+        let rest = h;
+        // Jusqu'à deux rebonds par sous-pas (coins).
+        for (let bounce = 0; bounce < 2 && rest > 1e-6; bounce++) {
+          const dx = g.vel[0] * rest;
+          const dy = g.vel[1] * rest;
+          const dz = g.vel[2] * rest;
+          const len = Math.hypot(dx, dy, dz);
+          if (len < 1e-7) break;
+          const dir: Vec3 = [dx / len, dy / len, dz / len];
+          const hit = this.physics.raycast(g.pos, dir, len + GRENADE.radius);
+          if (!hit) {
+            g.pos[0] += dx;
+            g.pos[1] += dy;
+            g.pos[2] += dz;
+            break;
+          }
+          const travel = Math.max(0, hit.dist - GRENADE.radius);
+          g.pos[0] += dir[0] * travel;
+          g.pos[1] += dir[1] * travel;
+          g.pos[2] += dir[2] * travel;
+          rest *= 1 - travel / len;
+          // Réflexion : composante normale amortie, tangentielle freinée.
+          const n = hit.normal;
+          const vn = g.vel[0] * n[0] + g.vel[1] * n[1] + g.vel[2] * n[2];
+          if (vn < 0) {
+            for (let c = 0; c < 3; c++) {
+              const normal = vn * n[c]!;
+              const tangent = g.vel[c]! - normal;
+              g.vel[c] = tangent * GRENADE.friction - normal * GRENADE.bounce;
+            }
+          }
+          // Au repos sur un sol : on s'arrête net.
+          if (n[1] > 0.7 && Math.abs(g.vel[1]) < 1.2) {
+            g.vel[1] = 0;
+            if (Math.hypot(g.vel[0], g.vel[2]) < 0.6) {
+              g.vel[0] = 0;
+              g.vel[2] = 0;
+            }
+          }
+        }
+        g.age += h;
+      }
+      if (g.age >= GRENADE.fuse || g.pos[1] < this.map.killY) {
+        this.blast(g.owner, g.id, GRENADE.weaponId, [g.pos[0], g.pos[1] + 0.1, g.pos[2]], { ...GRENADE, directDamage: 0 }, null);
+      } else {
+        survivors.push(g);
+      }
+    }
+    this.grenades = survivors;
+  }
+
+  // ------------------------------------------------------------------ Explosions
+  private blast(owner: PlayerSlot, id: number, weapon: number, center: Vec3, cfg: BlastConfig, direct: PlayerSlot | null): void {
+    this.events.explosion({ owner, projectileId: id, pos: center, radius: cfg.splashRadius });
+    const shooterEye = eyePosition(this.players[owner].sim);
     for (const pl of this.players) {
       if (!pl.sim.alive) continue;
       const ppos = this.pos(pl.slot);
       const e = explosionDamage(this.physics, center, ppos, cfg.splashRadius, cfg.splashDamage);
       let dmg = e.damage;
       if (direct === pl.slot) dmg += cfg.directDamage;
-      if (pl.slot === pr.owner) dmg = Math.round(dmg * cfg.selfDamageFactor);
+      if (pl.slot === owner) dmg = Math.round(dmg * cfg.selfDamageFactor);
       // Souffle de l'explosion (permet les « sauts propulsés »).
       if (e.damage > 0 || direct === pl.slot) {
         const kx = ppos[0] - center[0];
@@ -312,18 +938,40 @@ export class Arena {
       }
       if (dmg > 0) {
         this.applyDamage({
-          attacker: pl.slot === pr.owner ? null : pr.owner,
+          attacker: pl.slot === owner ? null : owner,
           victim: pl.slot,
           damage: dmg,
           headshot: false,
-          weapon: pr.weapon,
-          from: pl.slot === pr.owner ? center : shooterEye,
+          weapon,
+          from: pl.slot === owner ? center : shooterEye,
           at: [ppos[0], ppos[1] + 0.3, ppos[2]],
         });
       }
     }
   }
 
+  // ------------------------------------------------------------------ Trousses de soin
+  private updateMedkits(): void {
+    if (this.medkits.length === 0) return;
+    for (const m of this.medkits) if (m.respawnAt > 0 && this.clock >= m.respawnAt) m.respawnAt = 0;
+    for (const p of this.players) {
+      if (!this.canAct(p) || p.hp >= MAX_HEALTH) continue;
+      const feetY = p.sim.y - CENTER_TO_FEET;
+      const idx = this.medkits.findIndex(
+        (m) => m.respawnAt === 0 && Math.hypot(m.pos[0] - p.sim.x, m.pos[2] - p.sim.z) <= MEDKIT.pickupRadius && Math.abs(feetY - m.pos[1]) < 1.2,
+      );
+      if (idx < 0) continue;
+      const m = this.medkits[idx]!;
+      // Modes continus : la trousse revient au même endroit après un délai.
+      if (this.mode.medkitRespawn > 0) m.respawnAt = this.clock + this.mode.medkitRespawn * this.timeScale;
+      else this.medkits.splice(idx, 1);
+      const heal = Math.min(MEDKIT.heal, MAX_HEALTH - p.hp);
+      p.hp += heal;
+      this.events.pickup({ slot: p.slot, id: m.id, pos: m.pos, heal });
+    }
+  }
+
+  // ------------------------------------------------------------------ Instantanés
   snapshot(forSlot: PlayerSlot | null, nowMs: number): Snapshot {
     const players: PlayerSnap[] = this.players.map((p) => {
       const s = p.sim;
@@ -334,6 +982,31 @@ export class Arena {
       if (s.reload > 0) f |= SNAP_FLAG.reloading;
       if (s.sprinting) f |= SNAP_FLAG.sprinting;
       if (s.switchT > 0) f |= SNAP_FLAG.switching;
+      if (p.cls === 'action' && p.abilityT > 0) f |= SNAP_FLAG.armored;
+      const hidden = p.ghost !== null && p.abilityT > 0;
+      if (hidden) f |= SNAP_FLAG.invisible;
+      if (s.stance === STANCE.prone) f |= SNAP_FLAG.prone;
+      // Cache-cache : pendant que le chercheur a les yeux bandés, la cachette ne lui est pas transmise.
+      const hs = this.hideSeek;
+      if (hs && s.stance === STANCE.prop) {
+        if (forSlot !== null && forSlot !== p.slot && hs.step === 'hide') {
+          return { i: p.slot, x: 0, y: s.y, z: 0, yaw: 0, pitch: 0, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+        }
+      }
+      // Chasse : la proie cachée derrière le muret n'est pas transmise au chasseur.
+      if (this.hunt && forSlot !== null && forSlot !== p.slot && s.stance === STANCE.prone) {
+        if (this.huntVisible(forSlot, p.slot)) {
+          p.huntSeen = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
+        } else {
+          const g = p.huntSeen ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
+          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+        }
+      }
+      // Camouflage : l'adversaire ne reçoit PAS la vraie position (pas de triche possible).
+      if (hidden && forSlot !== null && forSlot !== p.slot) {
+        const g = p.ghost!;
+        return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f & ~(SNAP_FLAG.sprinting | SNAP_FLAG.aiming), v: 0 };
+      }
       return {
         i: p.slot,
         x: s.x,
@@ -345,6 +1018,8 @@ export class Arena {
         w: s.weapon,
         f,
         v: Math.hypot(s.vx, s.vz),
+        // Le déguisement est nécessaire pour dessiner le joueur caché.
+        ...(this.hideSeek && s.stance === STANCE.prop ? { d: this.hideSeek.disguise } : {}),
       };
     });
     const pr: ProjectileSnap[] = this.projectiles.map((p) => ({
@@ -357,6 +1032,9 @@ export class Arena {
       vy: p.vel[1],
       vz: p.vel[2],
     }));
+    for (const g of this.grenades) {
+      pr.push({ id: g.id, o: g.owner, x: g.pos[0], y: g.pos[1], z: g.pos[2], vx: g.vel[0], vy: g.vel[1], vz: g.vel[2], g: 1 });
+    }
     const me = forSlot === null ? null : this.players[forSlot];
     return {
       t: nowMs,
@@ -365,7 +1043,19 @@ export class Arena {
       me: me ? { ...me.sim, mag: me.sim.mag.slice(), reserve: me.sim.reserve.slice() } : null,
       ack: me ? me.lastProcessedSeq : -1,
       hp: me ? me.hp : 0,
+      gear: me ? { c: classIndex(me.cls), a: Math.max(0, me.abilityT), cd: me.abilityCd, g: me.grenades } : null,
+      mk: this.medkits.filter((m) => m.respawnAt === 0).map((m) => [m.id, m.pos[0], m.pos[1], m.pos[2]]),
+      zone: this.zoneSnap(),
+      ra: 0,
+      hunt: this.huntSnap(),
+      hs: this.hideSeekSnap(forSlot, nowMs),
     };
+  }
+
+  private zoneSnap(): ZoneSnap | null {
+    if (!this.zone) return null;
+    const [x, y, z] = this.zone.pos;
+    return { x, y, z, r: ZONE.radius, s: this.zoneHolder(), n: this.zone.next };
   }
 
   dispose(): void {

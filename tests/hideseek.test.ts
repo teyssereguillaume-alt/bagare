@@ -1,0 +1,372 @@
+/**
+ * Mode Cache-cache : catalogue des déguisements, hitbox du déguisement,
+ * manche (cachette puis recherche), indices, bouton de déguisement, tirs
+ * ratés pénalisés, échange des rôles et victoire.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import { CENTER_TO_FEET, SIM_DT } from '@shared/constants/game';
+import { HIDESEEK } from '@shared/constants/hideseek';
+import { STANCE } from '@shared/constants/hunt';
+import { getMode } from '@shared/constants/modes';
+import { MAP_LIST, getMap } from '@shared/maps';
+import { disguiseToWorld, disguisesFor, rayDisguise } from '@shared/sim/disguise';
+import type { Vec3 } from '@shared/sim/hitbox';
+import { initPhysics, PhysicsWorld } from '@shared/sim/physicsWorld';
+import { createSimState } from '@shared/sim/state';
+import { stepPlayer } from '@shared/sim/step';
+import { KEY, SNAP_FLAG, type HintEvent, type InputCmd, type RoomStateDTO, type Snapshot } from '@shared/types/protocol';
+import { eyePosition } from '../server/src/game/Combat';
+import { Room, type MemberSocket } from '../server/src/rooms/Room';
+
+beforeAll(async () => {
+  await initPhysics();
+});
+
+const STEP_MS = 1000 / 60;
+const TIME_SCALE = 0.05;
+
+function setup(mapId = 'toy-factory') {
+  let now = 100_000;
+  const room = new Room('CACHE1', mapId, now, TIME_SCALE);
+  room.seekRandom = () => 0; // A (emplacement 0) cherche en premier
+  const states: (RoomStateDTO | null)[] = [null, null];
+  const snaps: (Snapshot | null)[] = [null, null];
+  const hints: HintEvent[][] = [[], []];
+  for (const slot of [0, 1] as const) {
+    room.addMember(`jeton-${slot}`, slot === 0 ? 'Alice' : 'Bob', {
+      id: `s${slot}`,
+      emit: ((ev: string, payload: unknown) => {
+        if (ev === 'room:state') states[slot] = payload as RoomStateDTO;
+        if (ev === 'snap') snaps[slot] = payload as Snapshot;
+        if (ev === 'hint') hints[slot]!.push(payload as HintEvent);
+        return true;
+      }) as MemberSocket['emit'],
+    }, now);
+  }
+  room.setMode(0, 'hideseek', now);
+  const arena = () => room.debugArena;
+  arena().setRandom(() => 0); // tirs sans dispersion
+  let dr = 0;
+  arena().disguiseRandom = () => (dr = (dr + 0.37) % 1);
+  room.setReady(0, true, now);
+  room.setReady(1, true, now);
+  const seq = [0, 0];
+  const tick = (cmds: [Partial<InputCmd> | null, Partial<InputCmd> | null] = [null, null]) => {
+    for (const slot of [0, 1] as const) {
+      const c = cmds[slot];
+      if (!c) continue;
+      const s = arena().players[slot].sim;
+      room.queueInputs(slot, [{ s: seq[slot]!++, k: 0, y: s.yaw, p: s.pitch, w: s.weapon, ...c }], now);
+    }
+    now += STEP_MS;
+    room.tick(now, true);
+  };
+  const until = (pred: () => boolean, maxSeconds = 30) => {
+    for (let i = 0; i < maxSeconds * 60 && !pred(); i++) tick();
+    return pred();
+  };
+  const hs = () => arena().hideSeek!;
+  const seeker = () => hs().seeker;
+  const hider = () => (hs().seeker === 0 ? 1 : 0) as 0 | 1;
+  /** Joue jusqu'à la recherche de la manche `round`. */
+  const toSeek = (round: number) => until(() => room.phase === 'playing' && room.round === round && hs().step === 'seek');
+  /** Place les deux joueurs face à face, 6 m d'écart, dans une allée dégagée. */
+  const faceOff = () => {
+    const sk = arena().players[seeker()].sim;
+    const hd = arena().players[hider()].sim;
+    Object.assign(sk, { x: 5, y: CENTER_TO_FEET, z: 7, vx: 0, vy: 0, vz: 0, yaw: 0 });
+    Object.assign(hd, { x: 5, y: CENTER_TO_FEET, z: 1, vx: 0, vy: 0, vz: 0, yaw: 0.6 });
+    tick();
+  };
+  /** Point visé sur le déguisement (centre de sa première boîte). */
+  const disguisePoint = (): Vec3 => {
+    const h = arena().players[hider()].sim;
+    const def = arena().disguises[hs().disguise]!;
+    return disguiseToWorld([h.x, h.y - CENTER_TO_FEET, h.z], h.yaw, def.parts[0]!.c);
+  };
+  const anglesTo = (slot: 0 | 1, target: Vec3) => {
+    const eye = eyePosition(arena().players[slot].sim);
+    const dx = target[0] - eye[0];
+    const dy = target[1] - eye[1];
+    const dz = target[2] - eye[2];
+    return { y: Math.atan2(-dx, -dz), p: Math.atan2(dy, Math.hypot(dx, dz)) };
+  };
+  /** Le chercheur tire une balle de fusil (Tornade) dans la direction donnée. */
+  const shoot = (a: { y: number; p: number }) => {
+    const slot = seeker();
+    const cmd = (k: number) => (slot === 0 ? [{ k, w: 1, ...a }, null] : [null, { k, w: 1, ...a }]) as [Partial<InputCmd> | null, Partial<InputCmd> | null];
+    for (let i = 0; i < 40; i++) tick(cmd(0)); // changement d'arme
+    tick(cmd(KEY.fire));
+    tick(cmd(0));
+  };
+  const press = (slot: 0 | 1, k: number) => {
+    tick(slot === 0 ? [{ k }, null] : [null, { k }]);
+    tick(slot === 0 ? [{ k: 0 }, null] : [null, { k: 0 }]);
+  };
+  return { room, arena, states, snaps, hints, tick, until, hs, seeker, hider, toSeek, faceOff, disguisePoint, anglesTo, shoot, press, get now() { return now; } };
+}
+
+describe('déguisements', () => {
+  it('chaque arène a son propre catalogue, tiré de ses décors, identique à chaque appel', () => {
+    for (const map of MAP_LIST) {
+      const list = disguisesFor(map);
+      expect(list.length, map.id).toBeGreaterThanOrEqual(4);
+      expect(disguisesFor(map)).toBe(list);
+      expect(new Set(list.map((d) => d.id)).size).toBe(list.length);
+      for (const d of list) {
+        // Le déguisement reprend un vrai objet de l'arène.
+        if (d.prop) expect(map.props.some((p) => p.type === d.prop!.type), d.id).toBe(true);
+        if (d.box) expect(map.boxes.some((b) => b.kind === d.box!.kind), d.id).toBe(true);
+        expect(d.height).toBeLessThanOrEqual(4.7);
+        for (const part of d.parts) {
+          expect(Math.max(Math.abs(part.c[0]) * 2 + part.s[0], Math.abs(part.c[2]) * 2 + part.s[2])).toBeLessThanOrEqual(2.31);
+          expect(part.c[1] - part.s[1] / 2).toBeGreaterThanOrEqual(-0.01);
+        }
+      }
+    }
+    const factory = disguisesFor(getMap('toy-factory')).map((d) => d.id);
+    expect(factory).toEqual(expect.arrayContaining(['box:crate', 'prop:teddy', 'prop:duck', 'prop:barrel']));
+    expect(disguisesFor(getMap('desert-arena')).map((d) => d.id)).toEqual(expect.arrayContaining(['prop:cactus', 'prop:skull']));
+  });
+
+  it('hitbox : le tir touche l’objet dessiné, tourné comme le joueur', () => {
+    const bench = disguisesFor(getMap('mini-city')).find((d) => d.id === 'prop:bench')!;
+    expect(bench).toBeDefined();
+    const feet: Vec3 = [0, 0, 0];
+    // Banc de 1,9 m de long : vu de face (lacet 0 → banc orienté selon X).
+    const at = (x: number, yaw: number) => rayDisguise([x, 0.5, 10], [0, 0, -1], 50, feet, yaw, bench);
+    expect(at(0.8, 0)).toBeGreaterThan(0);
+    expect(at(1.2, 0)).toBe(-1);
+    // Tourné d'un quart de tour : il ne fait plus que 0,55 m de large.
+    expect(at(0.8, Math.PI / 2)).toBe(-1);
+    expect(at(0.1, Math.PI / 2)).toBeGreaterThan(0);
+    // Au-dessus du banc : raté.
+    expect(rayDisguise([0, 1.3, 10], [0, 0, -1], 50, feet, 0, bench)).toBe(-1);
+    // Distance : la face avant du banc (profondeur 0,55 m).
+    expect(at(0, 0)).toBeCloseTo(10 - 0.305, 2);
+  });
+
+  it('prédiction client : déguisé, on se déplace et on saute, mais sans arme', () => {
+    const world = new PhysicsWorld(getMap('toy-factory'));
+    const s = createSimState(5, CENTER_TO_FEET + 0.05, 4, 0);
+    s.frozen = false;
+    s.stance = STANCE.prop;
+    let jumped = false;
+    for (let i = 0; i < 90; i++) {
+      const r = stepPlayer(s, { s: i, k: KEY.forward | KEY.fire | KEY.aim | (i === 30 ? KEY.jump : 0), y: 0, p: 0, w: 1 }, world.mover, SIM_DT);
+      expect(r.fired).toBe(false);
+      jumped ||= r.jumped;
+    }
+    expect(jumped).toBe(true);
+    expect(s.aiming).toBe(false);
+    expect(s.z).toBeLessThan(2);
+    world.dispose();
+  });
+});
+
+describe('mode Cache-cache', () => {
+  it('réglages du mode', () => {
+    const m = getMode('hideseek');
+    expect(m.name).toBe('Cache-cache');
+    expect(m.kind).toBe('rounds');
+    expect(m.duration).toBe(180);
+    expect(m.medkits).toBe(false);
+    const t = setup();
+    expect(t.states[0]?.mode).toBe('hideseek');
+    expect(t.arena().map.id).toBe('toy-factory'); // l'arène normale
+  });
+
+  it('cachette : le chercheur a les yeux bandés, le joueur caché se déguise et se cache', () => {
+    const t = setup();
+    t.until(() => t.room.phase === 'playing');
+    const [a, b] = t.arena().players;
+    expect(t.hs().step).toBe('hide');
+    expect(t.seeker()).toBe(0);
+    expect(b.sim.stance).toBe(STANCE.prop);
+    expect(a.sim.stance).toBe(STANCE.free);
+    expect(a.sim.frozen).toBe(true);
+    expect(b.sim.frozen).toBe(false);
+    // Pas de lance-roquettes ni de grenade pour le chercheur, pas de trousses.
+    expect(a.sim.mag[HIDESEEK.bannedWeapon]).toBe(0);
+    expect(a.sim.reserve[HIDESEEK.bannedWeapon]).toBe(0);
+    expect(a.grenades).toBe(0);
+    expect(t.snaps[0]!.mk).toHaveLength(0);
+    const ax = a.sim.x;
+    const [bx0, bz0] = [b.sim.x, b.sim.z];
+    for (let i = 0; i < 20; i++) t.tick([{ k: KEY.forward }, { k: KEY.forward }]);
+    expect(a.sim.x).toBeCloseTo(ax, 3);
+    expect(Math.hypot(b.sim.x - bx0, b.sim.z - bz0)).toBeGreaterThan(0.3);
+    // Le chercheur ne reçoit ni la position ni le déguisement du joueur caché.
+    const seen = t.snaps[0]!.players[1]!;
+    expect(seen.f & SNAP_FLAG.hidden).not.toBe(0);
+    expect([seen.x, seen.z]).toEqual([0, 0]);
+    expect(seen.d).toBeUndefined();
+    expect(t.snaps[0]!.hs!.d).toBe(-1);
+    // Le joueur caché connaît son déguisement.
+    expect(t.snaps[1]!.hs!.d).toBe(t.hs().disguise);
+    expect(t.snaps[1]!.players[1]!.d).toBe(t.hs().disguise);
+  });
+
+  it('le joueur caché ne peut pas tirer', () => {
+    const t = setup();
+    t.until(() => t.room.phase === 'playing');
+    const b = t.arena().players[1];
+    const mag = b.sim.mag.slice();
+    for (let i = 0; i < 30; i++) t.tick([null, { k: KEY.fire, w: 1 }]);
+    expect(b.sim.mag).toEqual(mag);
+  });
+
+  it('recherche : 3 minutes, la position est envoyée, une onde part du joueur caché toutes les 20 s', () => {
+    const t = setup();
+    expect(t.toSeek(1)).toBe(true);
+    const [a, b] = t.arena().players;
+    expect(a.sim.frozen).toBe(false);
+    expect(t.room.phaseEndsAt - t.now).toBeCloseTo(HIDESEEK.seekTime * 1000 * TIME_SCALE, -2);
+    t.tick();
+    const seen = t.snaps[0]!.players[1]!;
+    expect(seen.f & SNAP_FLAG.hidden).toBe(0);
+    expect(seen.d).toBe(t.hs().disguise);
+    expect(t.hints[0]).toHaveLength(0);
+    // 20 s (accélérées) plus tard : premier indice chez les deux joueurs, à la position du joueur caché.
+    expect(t.until(() => t.hints[0]!.length === 1, 3)).toBe(true);
+    expect(t.hints[1]).toHaveLength(1);
+    const h = t.hints[0]![0]!;
+    expect(h.n).toBe(1);
+    expect(h.pos[0]).toBeCloseTo(b.sim.x, 1);
+    expect(h.pos[1]).toBeCloseTo(b.sim.y - CENTER_TO_FEET, 1);
+    expect(h.pos[2]).toBeCloseTo(b.sim.z, 1);
+    expect(t.until(() => t.hints[0]!.length === 2, 3)).toBe(true);
+    const gap = HIDESEEK.hintEvery * 1000 * TIME_SCALE;
+    expect(t.snaps[0]!.hs!.nh - t.now).toBeGreaterThan(gap * 0.8);
+    expect(t.snaps[0]!.hs!.nh - t.now).toBeLessThanOrEqual(gap);
+  });
+
+  it('bouton de déguisement (E) : objet au hasard, puis recharge de 30 s', () => {
+    const t = setup();
+    t.until(() => t.room.phase === 'playing');
+    const first = t.hs().disguise;
+    t.press(1, KEY.ability);
+    const second = t.hs().disguise;
+    expect(second).not.toBe(first);
+    expect(t.snaps[1]!.hs!.cd).toBeGreaterThan(HIDESEEK.disguiseCooldown - 1);
+    expect(t.snaps[1]!.hs!.cd).toBeLessThanOrEqual(HIDESEEK.disguiseCooldown);
+    expect(t.snaps[0]!.hs!.cd).toBe(0); // rien n'est envoyé au chercheur
+    // Pendant la recharge : refusé.
+    t.press(1, KEY.ability);
+    expect(t.hs().disguise).toBe(second);
+    // Le chercheur n'a pas d'atout : E ne fait rien.
+    t.press(0, KEY.ability);
+    expect(t.hs().disguise).toBe(second);
+    // Après 30 s (accélérées) : de nouveau disponible.
+    t.until(() => t.snaps[1]!.hs!.cd === 0, 5);
+    t.press(1, KEY.ability);
+    expect(t.hs().disguise).not.toBe(second);
+  });
+
+  it('touché : le tir sur le déguisement blesse ; à mort, le chercheur gagne la manche et les rôles s’échangent', () => {
+    const t = setup();
+    t.toSeek(1);
+    t.faceOff();
+    const [, b] = t.arena().players;
+    t.shoot(t.anglesTo(0, t.disguisePoint()));
+    expect(b.hp).toBeLessThan(100);
+    expect(t.arena().players[0].hp).toBe(100); // pas de pénalité pour un tir réussi
+    let guard = 0;
+    while (b.sim.alive && guard++ < 20) {
+      t.faceOff();
+      t.shoot(t.anglesTo(0, t.disguisePoint()));
+      t.tick();
+    }
+    expect(t.room.phase).toBe('roundEnd');
+    expect(t.room.lastRoundWinner).toBe(0);
+    expect(t.room.lastRoundReason).toBe('found');
+    expect(t.room.scores).toEqual([1, 0]);
+    // Manche 2 : B cherche, A se cache.
+    t.until(() => t.room.round === 2 && t.room.phase === 'playing');
+    expect(t.seeker()).toBe(1);
+    expect(t.arena().players[0].sim.stance).toBe(STANCE.prop);
+    expect(t.arena().players[1].sim.stance).toBe(STANCE.free);
+    expect(t.arena().players[1].sim.frozen).toBe(true);
+  });
+
+  it('un tir à côté coûte de la vie au chercheur ; à bout de vie, le joueur caché gagne', () => {
+    const t = setup();
+    t.toSeek(1);
+    t.faceOff();
+    const a = t.arena().players[0];
+    t.shoot({ y: Math.PI / 2, p: 0 }); // vers le mur, loin du déguisement
+    expect(a.hp).toBe(100 - HIDESEEK.missPenalty);
+    expect(t.arena().players[1].hp).toBe(100);
+    a.hp = HIDESEEK.missPenalty;
+    t.shoot({ y: Math.PI / 2, p: 0 });
+    t.tick();
+    expect(t.room.phase).toBe('roundEnd');
+    expect(t.room.lastRoundWinner).toBe(1);
+    expect(t.room.lastRoundReason).toBe('exhausted');
+  });
+
+  it('le joueur caché qui tient 3 minutes gagne la manche', () => {
+    const t = setup();
+    t.toSeek(1);
+    expect(t.until(() => t.room.phase === 'roundEnd', 15)).toBe(true);
+    expect(t.room.lastRoundWinner).toBe(1);
+    expect(t.room.lastRoundReason).toBe('escaped');
+    expect(t.room.scores).toEqual([0, 1]);
+  });
+
+  it('victoire : chacun cherche autant de fois, sauf retard impossible à combler', () => {
+    const t = setup();
+    // Manche 1 : 3 manches d'avance impossibles, on simule la fin de manches par le temps.
+    const finish = () => {
+      t.until(() => t.room.phase === 'roundEnd' || t.room.phase === 'matchEnd', 20);
+    };
+    // Scores forcés avant la fin de la manche 5 (A cherche) : 2-1, le joueur caché (B) tient → 2-2, on continue.
+    t.until(() => t.room.round === 1 && t.room.phase === 'playing');
+    (t.room as unknown as { round: number }).round = 5;
+    t.room.scores = [2, 1];
+    finish();
+    expect(t.room.scores).toEqual([2, 2]);
+    expect(t.room.phase).toBe('roundEnd');
+    // Manche 6 (B cherche) : A tient → 3-2 après une paire complète : A gagne.
+    finish();
+    t.until(() => t.room.round === 6 && t.room.phase === 'playing');
+    finish();
+    expect(t.room.phase).toBe('matchEnd');
+    expect(t.room.matchWinner).toBe(0);
+    expect(t.room.scores).toEqual([3, 2]);
+  });
+
+  it('victoire anticipée et match nul au bout de 10 manches', () => {
+    const t = setup();
+    t.until(() => t.room.round === 1 && t.room.phase === 'playing');
+    // Manche 5 : B (caché) mène 2-1 et tient → 3-1, A ne peut plus égaler en une manche.
+    (t.room as unknown as { round: number }).round = 5;
+    t.room.scores = [1, 2];
+    t.until(() => t.room.phase === 'matchEnd', 20);
+    expect(t.room.matchWinner).toBe(1);
+    expect(t.room.scores).toEqual([1, 3]);
+
+    const u = setup();
+    u.until(() => u.room.round === 1 && u.room.phase === 'playing');
+    (u.room as unknown as { round: number }).round = HIDESEEK.maxRounds;
+    u.room.scores = [1, 0]; // B tient → 1-1 à la dernière manche : match nul
+    u.until(() => u.room.phase === 'matchEnd', 20);
+    expect(u.room.matchWinner).toBe(-1);
+    expect(u.room.matchEndReason).toBe('draw');
+  });
+
+  it('pause pendant la recherche : les échéances sont décalées', () => {
+    const t = setup();
+    t.toSeek(1);
+    const nh = t.hs().nextHint;
+    t.room.onDisconnect(1, t.now);
+    for (let i = 0; i < 60; i++) t.tick();
+    expect(t.arena().players[0].sim.frozen).toBe(true);
+    t.room.onReconnect(1, { id: 'x', emit: (() => true) as MemberSocket['emit'] }, t.now);
+    expect(t.hs().nextHint).toBeGreaterThan(nh + 900);
+    t.until(() => t.room.frozenUntil === 0, 5);
+    t.tick();
+    expect(t.arena().players[0].sim.frozen).toBe(false);
+    expect(t.arena().players[1].sim.stance).toBe(STANCE.prop);
+  });
+});
