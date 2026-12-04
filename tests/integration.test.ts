@@ -2,6 +2,7 @@
  * Tests d'intégration multijoueur : vrai serveur HTTP + Socket.IO, deux (ou
  * plus) clients connectés simultanément.
  */
+import { spawnCandidates } from '@shared/sim/spawnGrid';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CENTER_TO_FEET } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
@@ -403,13 +404,12 @@ describe("choix de l'arène", () => {
     await waitFor(() => a.state?.phase === 'countdown', 3000, 'compte à rebours');
     const arena = roomOf(code).debugArena;
     expect(arena.map.id).toBe('space-base');
-    const spawn = MAPS['space-base']!.spawns[0]!;
-    const p0 = arena.players[0].sim;
-    const d = Math.min(
-      Math.hypot(p0.x - spawn.a.pos[0], p0.z - spawn.a.pos[2]),
-      Math.hypot(p0.x - spawn.b.pos[0], p0.z - spawn.b.pos[2]),
-    );
-    expect(d).toBeLessThan(0.1);
+    // Apparitions tirées au sort parmi les points au sol de la base spatiale.
+    const cands = spawnCandidates(MAPS['space-base']!);
+    for (const p of [arena.players[0].sim, arena.players[1].sim]) {
+      const d = Math.min(...cands.map((c) => Math.hypot(p.x - c[0], p.z - c[2])));
+      expect(d).toBeLessThan(0.1);
+    }
 
     // Pendant un match, la carte ne peut plus changer.
     b.socket.emit('room:map', { mapId: 'mini-city' });

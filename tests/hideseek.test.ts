@@ -119,9 +119,11 @@ describe('déguisements', () => {
         // Le déguisement reprend un vrai objet de l'arène.
         if (d.prop) expect(map.props.some((p) => p.type === d.prop!.type), d.id).toBe(true);
         if (d.box) expect(map.boxes.some((b) => b.kind === d.box!.kind), d.id).toBe(true);
-        expect(d.height).toBeLessThanOrEqual(4.7);
+        // Encombrement borné (2 m × 4,6 m à l'échelle 1), agrandi comme l'arène.
+        const k = map.scale ?? 1;
+        expect(d.height).toBeLessThanOrEqual(4.7 * k);
         for (const part of d.parts) {
-          expect(Math.max(Math.abs(part.c[0]) * 2 + part.s[0], Math.abs(part.c[2]) * 2 + part.s[2])).toBeLessThanOrEqual(2.31);
+          expect(Math.max(Math.abs(part.c[0]) * 2 + part.s[0], Math.abs(part.c[2]) * 2 + part.s[2])).toBeLessThanOrEqual(2.31 * k);
           expect(part.c[1] - part.s[1] / 2).toBeGreaterThanOrEqual(-0.01);
         }
       }
@@ -134,18 +136,21 @@ describe('déguisements', () => {
   it('hitbox : le tir touche l’objet dessiné, tourné comme le joueur', () => {
     const bench = disguisesFor(getMap('mini-city')).find((d) => d.id === 'prop:bench')!;
     expect(bench).toBeDefined();
+    // Le banc a la taille de ceux de l'arène (agrandie) : k = son échelle.
+    const k = bench.prop!.scale!;
+    expect(k).toBeCloseTo(getMap('mini-city').scale ?? 1, 2);
     const feet: Vec3 = [0, 0, 0];
-    // Banc de 1,9 m de long : vu de face (lacet 0 → banc orienté selon X).
-    const at = (x: number, yaw: number) => rayDisguise([x, 0.5, 10], [0, 0, -1], 50, feet, yaw, bench);
-    expect(at(0.8, 0)).toBeGreaterThan(0);
-    expect(at(1.2, 0)).toBe(-1);
+    // Banc de 1,9 m de long (à l'échelle 1) : vu de face (lacet 0 → banc orienté selon X).
+    const at = (x: number, yaw: number) => rayDisguise([x, 0.5 * k, 10], [0, 0, -1], 50, feet, yaw, bench);
+    expect(at(0.8 * k, 0)).toBeGreaterThan(0);
+    expect(at(1.2 * k, 0)).toBe(-1);
     // Tourné d'un quart de tour : il ne fait plus que 0,55 m de large.
-    expect(at(0.8, Math.PI / 2)).toBe(-1);
+    expect(at(0.8 * k, Math.PI / 2)).toBe(-1);
     expect(at(0.1, Math.PI / 2)).toBeGreaterThan(0);
     // Au-dessus du banc : raté.
-    expect(rayDisguise([0, 1.3, 10], [0, 0, -1], 50, feet, 0, bench)).toBe(-1);
+    expect(rayDisguise([0, 1.3 * k, 10], [0, 0, -1], 50, feet, 0, bench)).toBe(-1);
     // Distance : la face avant du banc (profondeur 0,55 m).
-    expect(at(0, 0)).toBeCloseTo(10 - 0.305, 2);
+    expect(at(0, 0)).toBeCloseTo(10 - 0.305 * k, 2);
   });
 
   it('prédiction client : déguisé, on se déplace et on saute, mais sans arme', () => {

@@ -9,6 +9,7 @@ import type { MapDef } from '@shared/maps/types';
 import { PhysicsWorld, initPhysics } from '@shared/sim/physicsWorld';
 import { createSimState } from '@shared/sim/state';
 import { stepPlayer } from '@shared/sim/step';
+import { spawnCandidates } from '@shared/sim/spawnGrid';
 import { KEY } from '@shared/types/protocol';
 
 type P3 = [number, number, number];
@@ -113,6 +114,18 @@ describe.each(MAP_LIST.map((m) => [m.name, m] as const))('arène « %s »', (_na
     }
   });
 
+  it('les apparitions aléatoires sont libres et au sol', () => {
+    const world = worlds.get(map.id)!;
+    for (const c of spawnCandidates(map)) {
+      const s = createSimState(c[0], c[1], c[2], 0);
+      s.frozen = false;
+      for (let i = 0; i < 30; i++) stepPlayer(s, { s: i, k: 0, y: 0, p: 0, w: 1 }, world.mover, SIM_DT);
+      expect(s.grounded, `(${c[0]}, ${c[2]})`).toBe(true);
+      expect(Math.abs(s.y - CENTER_TO_FEET), `(${c[0]}, ${c[2]}) au sol`).toBeLessThan(0.1);
+      expect(Math.hypot(s.x - c[0], s.z - c[2]), `(${c[0]}, ${c[2]}) poussé par le décor`).toBeLessThan(0.05);
+    }
+  });
+
   it("se parcourt à pied d'une apparition à l'autre, positions hautes comprises", () => {
     const world = worlds.get(map.id)!;
     const a = map.spawns[0]!.a.pos;
@@ -127,8 +140,10 @@ describe.each(MAP_LIST.map((m) => [m.name, m] as const))('arène « %s »', (_na
       }
     }
     // Positions hautes (et leur symétrique)
+    // (coordonnées de la description d'origine, agrandies comme l'arène)
+    const k = map.scale ?? 1;
     for (const hp of HIGH_POINTS[map.id] ?? []) {
-      const [x, y, z] = hp.at;
+      const [x, y, z] = hp.at.map((v) => v * k) as P3;
       expect(reached(nodes, x, y, z), hp.label).toBe(true);
       expect(reached(nodes, -x, y, -z), `${hp.label} (côté opposé)`).toBe(true);
     }
@@ -138,6 +153,15 @@ describe.each(MAP_LIST.map((m) => [m.name, m] as const))('arène « %s »', (_na
       expect(reached(nodes, x, y, z), `trousse (${x}, ${y}, ${z})`).toBe(true);
       expect(reached(nodes, -x, y, -z), `trousse (${-x}, ${y}, ${-z})`).toBe(true);
     }
+    // Points d'apparition aléatoires : nombreux, répartis et tous atteignables à pied
+    const cands = spawnCandidates(map);
+    expect(cands.length).toBeGreaterThan(60);
+    const xs = cands.map((c) => c[0]);
+    const zs = cands.map((c) => c[2]);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(map.halfSize[0]);
+    expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(map.halfSize[1]);
+    const unreachable = cands.filter((c) => !reached(nodes, c[0], 0, c[2]));
+    expect(unreachable, 'apparitions aléatoires hors de portée').toEqual([]);
     // La majorité de la surface au sol est accessible (pas de zone enfermée)
     const ground = nodes.filter((n) => Math.abs(n[1] - CENTER_TO_FEET) < 0.3).length;
     const cells = ((map.halfSize[0] * 2) / CELL) * ((map.halfSize[1] * 2) / CELL);

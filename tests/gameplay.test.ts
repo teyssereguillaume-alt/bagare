@@ -111,8 +111,8 @@ describe('grenade', () => {
   it('rebondit sur les murs au lieu de les traverser', () => {
     const { arena, a, run, press, snap } = setup();
     void arena;
-    // Face au mur ouest (x = -32) à 3 m : lancer horizontal.
-    Object.assign(a.sim, { x: -29, z: -13, yaw: Math.PI / 2 });
+    // Face au mur ouest à 3 m : lancer horizontal.
+    Object.assign(a.sim, { x: -arena.map.halfSize[0] + 3, z: -13 * (arena.map.scale ?? 1), yaw: Math.PI / 2 });
     run(SIM_DT, 0, 0, { a: [Math.PI / 2, 0] });
     press(0, KEY.grenade);
     for (let i = 0; i < 20; i++) {

@@ -9,6 +9,9 @@ import { shotRandom, spreadDirection } from '@shared/sim/spread';
 import { stepPlayer } from '@shared/sim/step';
 import { KEY, type InputCmd } from '@shared/types/protocol';
 
+/** Agrandissement de l'usine de jouets (les coordonnées des tests sont celles de la description d'origine). */
+const K = MAPS['toy-factory']!.scale ?? 1;
+
 let world: PhysicsWorld;
 beforeAll(async () => {
   await initPhysics();
@@ -82,16 +85,16 @@ describe('simulation des déplacements', () => {
   });
 
   it('ne traverse pas les murs', () => {
-    // Le mur de protection de l'apparition A est en x = -23.5 (épaisseur 1).
-    const r = run(-28, 0, -Math.PI / 2, 180, KEY.forward | KEY.sprint);
-    expect(r.s.x).toBeLessThan(-24 - 0.35);
+    // Le mur de protection de l'apparition A est en x = -23.5 (épaisseur 1), à l'échelle 1.
+    const r = run(-28 * K, 0, -Math.PI / 2, 180, KEY.forward | KEY.sprint);
+    expect(r.s.x).toBeLessThan(-24 * K - 0.35);
     // Mur extérieur ouest
-    const r2 = run(-28, 0, Math.PI / 2, 180, KEY.forward | KEY.sprint);
-    expect(r2.s.x).toBeGreaterThan(-32);
+    const r2 = run(-28 * K, 0, Math.PI / 2, 180, KEY.forward | KEY.sprint);
+    expect(r2.s.x).toBeGreaterThan(-32 * K);
   });
 
   it('saute puis retombe au sol', () => {
-    const s = createSimState(-28, 1, 0, 0);
+    const s = createSimState(-28 * K, 1, 0, 0);
     s.frozen = false;
     let maxY = 0;
     for (let i = 0; i < 20; i++) stepPlayer(s, { s: i, k: 0, y: 0, p: 0, w: 1 }, world.mover, SIM_DT);
@@ -106,20 +109,20 @@ describe('simulation des déplacements', () => {
   });
 
   it('monte la rampe de la passerelle', () => {
-    // Bas de la rampe en x = 4.2, z = -18.6, sommet en x = -4 (hauteur 3.6).
-    const s = createSimState(5, 1, -18.6, -Math.PI / 2 + Math.PI); // face à -X
+    // Bas de la rampe en x = 4.2, z = -18.6, sommet en x = -4 (hauteur 3.6), à l'échelle 1.
+    const s = createSimState(5 * K, 1, -18.6 * K, -Math.PI / 2 + Math.PI); // face à -X
     s.frozen = false;
     const yaw = Math.PI / 2; // avant = -X
     let topFrame = -1;
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 240; i++) {
       stepPlayer(s, { s: i, k: KEY.forward, y: yaw, p: 0, w: 1 }, world.mover, SIM_DT);
-      if (topFrame < 0 && s.x < -4) topFrame = i;
+      if (topFrame < 0 && s.x < -4 * K) topFrame = i;
     }
-    expect(s.x).toBeLessThan(-5);
-    expect(s.y - CENTER_TO_FEET).toBeGreaterThan(3.4);
-    // Pas d'effondrement de la vitesse en montée : 9 m parcourus en moins de 2,5 s.
+    expect(s.x).toBeLessThan(-5 * K);
+    expect(s.y - CENTER_TO_FEET).toBeGreaterThan(3.4 * K);
+    // Pas d'effondrement de la vitesse en montée : la rampe (9 m × K) parcourue à vitesse de marche.
     expect(topFrame).toBeGreaterThan(0);
-    expect(topFrame).toBeLessThan(150);
+    expect(topFrame).toBeLessThan(150 * K);
   });
 
   it('est déterministe (prédiction client = autorité serveur)', () => {
