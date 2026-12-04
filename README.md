@@ -1,12 +1,14 @@
 # DUEL ZONE
 
-**FPS multijoueur de 2 à 5 joueurs (chacun pour soi), style cartoon 3D, jouable directement dans le navigateur.**
+**FPS multijoueur de 2 à 5 joueurs (chacun pour soi), style cartoon 3D, jouable directement dans le navigateur, sur ordinateur comme sur téléphone et tablette.**
 
 De deux à cinq joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
 base spatiale ou désert, dans l'un des **7 modes de jeu** (duel en manches, match à
 mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache). Aucune installation pour
 les joueurs : un lien suffit.
 
+- **Ordinateur et mobile dans la même partie** : clavier et souris sur PC, commandes
+  tactiles (joystick, visée au doigt, boutons) sur téléphone et tablette
 - Salles privées avec un **code de 6 caractères** (**2 à 5 joueurs**, chacun pour soi ; la Chasse se joue à 2)
 - **4 arènes** jouables et **7 modes de jeu**, choisis dans le salon avant la partie
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
@@ -99,8 +101,28 @@ Le serveur Express sert alors le jeu **et** les WebSockets sur le même port.
 - **Déconnexion** d'un joueur : tout le monde est en pause (30 s pour revenir). S'il ne
   revient pas, ou s'il quitte, il est retiré du match, qui continue sans lui ; s'il ne
   reste qu'un joueur, celui-ci gagne par abandon.
-- Apparitions : à deux, les points face à face habituels ; à plus de deux, les
-  6 points d'apparition de l'arène sont répartis entre les joueurs.
+- **Spectateur** : à 3 joueurs ou plus, un joueur K.O. qui attend la fin de la manche
+  (ou trouvé au cache-cache) **suit un autre joueur encore en jeu**, caméra derrière
+  lui à la troisième personne (elle se rapproche quand un mur la gêne). Il suit
+  d'abord celui qui l'a éliminé ; **clic ou Espace** passe au joueur suivant. Un
+  bandeau indique qui il suit. Dans les modes à réapparition (3 s), la caméra reste
+  sur son propre personnage.
+
+### Points d'apparition aléatoires
+
+Sauf en Chasse (enclos fixes face à face), chaque joueur apparaît à un **point tiré
+au sort** dans l'arène, à chaque manche :
+
+- les points possibles sont les cases libres d'une grille de 2 m sur toute l'arène :
+  au sol, sans toucher le décor, hors des bassins, et reliées à pied au reste de la
+  carte (aucun recoin fermé) ;
+- les joueurs apparaissent **loin les uns des autres** (distance minimale qui dépend
+  de la taille de l'arène et du nombre de joueurs) et **hors de vue** les uns des
+  autres. Si le tirage n'y arrive pas, la distance demandée baisse peu à peu, puis la
+  condition de vue est abandonnée : il y a toujours un point ;
+- chacun démarre tourné vers le côté le plus dégagé (jamais face à un mur) ;
+- en mode à réapparition, le joueur revient au même genre de point, loin des
+  adversaires **vivants** et hors de leur vue si possible.
 
 Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou saisir un code.
 
@@ -121,6 +143,43 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
 correspond automatiquement à WASD sur un clavier QWERTY.
 
+### Sur téléphone et tablette
+
+Les commandes tactiles s'affichent automatiquement sur un appareil dont l'écran
+tactile est le pointeur principal (réglage **Paramètres → Commandes** : automatique,
+tactiles ou clavier et souris ; `?tactile=1` dans l'adresse les force sur ordinateur).
+On joue **à l'horizontale** : tenu à la verticale, le jeu affiche « Tourne ton
+téléphone ». Ordinateurs et mobiles jouent ensemble dans les mêmes salles.
+
+| Action | Commande tactile |
+|---|---|
+| Se déplacer | **Joystick** : poser le pouce n'importe où dans la moitié gauche de l'écran |
+| Courir | Pousser le joystick **à fond vers l'avant** |
+| Regarder | **Glisser le doigt** dans la moitié droite de l'écran |
+| Tirer | Bouton **🎯 TIR** (maintenir ; en gardant le doigt dessus, on peut le faire glisser pour viser en tirant) |
+| Viser (zoom) | Bouton **🔍** (un appui pour viser, un autre pour arrêter) |
+| Sauter | Bouton **⤒** |
+| Recharger | Bouton **↻** |
+| Changer d'arme | Toucher l'arme dans la barre en bas de l'écran |
+| Atout de classe / grenade | Boutons **⚡** et **💣** (recharge et grenades restantes affichées dessus) |
+| Cache-cache (joueur caché) | **🔄** change d'objet, **✨** lance la flashbang |
+| Spectateur (K.O. à 3 ou plus) | **⤒** : joueur suivant |
+| Pause | Bouton **II** en haut à gauche (changer d'application met aussi en pause) |
+
+Plusieurs doigts fonctionnent en même temps : on peut avancer, tourner et tirer à la
+fois. La sensibilité se règle dans les paramètres (« Sensibilité (souris / doigt) ») ;
+la qualité graphique est **basse** par défaut au premier lancement sur mobile.
+
+- **Plein écran** : demandé automatiquement au premier appui dans le salon (Android,
+  tablettes). Sur iPhone, Safari ne le permet pas pour une page : utilisez
+  **Partager → Sur l'écran d'accueil** ; le jeu s'ouvre alors en plein écran depuis
+  son icône (manifeste web fourni). Sur Android, Chrome propose aussi « Ajouter à
+  l'écran d'accueil ».
+- **Jouer sur son téléphone en local** : lancez la version de production
+  (`npm run build` puis `npm start`) ; sur le téléphone, connecté au même Wi-Fi,
+  ouvrez `http://ADRESSE-IP-DE-L-ORDINATEUR:3000`. Une fois le jeu déployé (section 7),
+  le lien public fonctionne partout.
+
 ### Arènes
 
 | Arène | Ambiance | Points clés |
@@ -130,8 +189,11 @@ correspond automatiquement à WASD sur un clavier QWERTY.
 | **Base spatiale** | Station en orbite, étoiles, planète à anneaux | Réacteur central animé, laboratoire à toit accessible, passerelle le long de la coque, rampe de lancement |
 | **Arène désertique** | Canyon, mesas, oasis | Pyramide à gradins et obélisque, ruines, tour de guet, arche rocheuse |
 
-Toutes les arènes sont **symétriques** (aucun camp avantagé) et un obstacle central
-empêche de voir l'adversaire depuis la zone d'apparition.
+Les arènes ont été **agrandies de 40 %** (×1,4 en largeur, en profondeur et en
+hauteur : bâtiments, passerelles et objets compris) pour laisser de la place à
+5 joueurs ; les personnages, leurs sauts et les armes gardent leur taille. Elles
+restent **symétriques**. Seul le terrain de la Chasse garde ses dimensions (distance
+de tir réglée pour le sniper).
 
 ### Classes
 
@@ -179,8 +241,8 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
-  éliminé réapparaît au bout de 3 s au point d'apparition le plus éloigné de
-  l'adversaire et hors de sa vue si possible, avec sa vie et ses munitions pleines.
+  éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
+  et hors de leur vue si possible, avec sa vie et ses munitions pleines.
   Les trousses de soin réapparaissent 20 s après avoir été ramassées. La grenade
   reste unique pour tout le match.
 - **Fin du temps** dans ces modes : le meilleur score gagne. En cas d'égalité,
@@ -299,6 +361,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:hunt` | Mode Chasse joué dans deux vrais navigateurs (voir §6) |
 | `npm run test:cache` | Mode Cache-cache joué dans deux vrais navigateurs (voir §6) |
 | `npm run test:multi` | Partie à 4 puis cache-cache à 3, dans quatre vrais navigateurs (voir §6) |
+| `npm run test:mobile` | Un ordinateur contre un téléphone émulé (écran tactile), toutes les commandes tactiles (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -328,7 +391,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**107 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**147 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -336,7 +399,9 @@ Socket.IO à un vrai serveur :
   la distance, hitbox tête et corps, dispersion des tirs déterministe, montée des
   rampes sans perte de vitesse.
 - **Arènes** (les 4) : symétrie parfaite, aucune ligne de vue entre les zones
-  d'apparition, apparitions libres et au sol, et **exploration automatique** de toute
+  d'apparition de la Chasse, apparitions libres et au sol, **points d'apparition
+  aléatoires** (plus de 60 par arène, répartis sur toute la surface, chacun libre, au
+  sol et atteignable à pied), et **exploration automatique** de toute
   l'arène avec la vraie simulation de déplacement (on vérifie que plus de 60 % du sol
   est accessible et que chaque position haute — toits, passerelles, tours — est
   atteignable des deux côtés).
@@ -380,6 +445,16 @@ Socket.IO à un vrai serveur :
   au chasseur puis visible par un trou, la proie ne peut pas tirer, temps écoulé,
   règle de victoire et dernière chance, match nul après 40 tours, pause pendant un
   tour, aucun atout / grenade / trousse.
+- **Commandes tactiles** (`tests/touch.test.ts`, 5 tests) : le joystick donne
+  exactement les touches du clavier (8 directions, jamais deux touches opposées),
+  zone morte au centre, course seulement poussé à fond vers l'avant, doigt hors du
+  cercle borné au rayon.
+- **Apparitions aléatoires** (`tests/spawns.test.ts`, 18 tests) : sur les 4 arènes, à
+  2, 3 et 5 joueurs et sur 8 tirages chacun, points tirés parmi les cases libres,
+  éloignés les uns des autres et hors de vue (à 2 et 3) ; points différents d'une
+  manche à l'autre et dans les 4 quarts de l'arène ; orientation vers un côté dégagé ;
+  joueurs au sol et libres de bouger ; réapparition loin des adversaires vivants et
+  hors de leur vue (un adversaire éliminé ne compte pas) ; la Chasse garde ses enclos.
 - **Parties à plusieurs** (`tests/multiplayer.test.ts`, 13 tests) : salon à 4 (le
   match attend que tous soient prêts, tous y participent, apparitions distinctes,
   personne ne rejoint en cours de match), salle pleine à 5, Chasse refusée à 3 et
@@ -452,13 +527,26 @@ serveur, et les joueurs sont placés face à face pour le tir. Captures `22` à 
 `npm run test:multi` ouvre **quatre navigateurs** : salon à 4 (grille des joueurs,
 Chasse grisée), duel classique à 4 (chacun voit ses trois adversaires, tableau des
 scores à 4 cases, une élimination ne termine pas la manche, fil des éliminations chez
-un troisième joueur), un joueur ferme son onglet (pause pour tous, puis reprise à
+un troisième joueur ; le joueur éliminé **suit à la troisième personne** celui qui l'a
+éliminé, puis passe au joueur suivant avec Espace et avec un clic), un joueur ferme son onglet (pause pour tous, puis reprise à
 trois quand le délai de reconnexion est écoulé — ce délai est déclenché côté serveur
 pour ne pas attendre 30 s), fin de match (VICTOIRE / DÉFAITE, classement à trois
 lignes, scène de victoire), puis cache-cache à trois (un chercheur, deux joueurs
 déguisés, deux ondes et deux flèches, un joueur trouvé pendant que l'autre reste
-caché, +1 au survivant, le rôle de chercheur passe au joueur suivant). Captures `40`
+caché — il suit alors le chercheur —, +1 au survivant, le rôle de chercheur passe au joueur suivant). Captures `40`
 à `48`.
+
+`npm run test:mobile` fait jouer **un ordinateur contre un téléphone émulé** (iPhone
+à l'horizontale, 844 × 390, écran tactile, plusieurs doigts à la fois par le protocole
+de Chrome) : détection automatique (commandes tactiles sur le téléphone seulement),
+menu et salon lisibles sur un petit écran, manifeste pour l'écran d'accueil, match
+lancé sans clic ni capture de souris, aucun bouton qui en recouvre un autre, puis
+chaque commande vérifiée **par son effet sur le serveur** : joystick (marche à
+5,6 m/s, course à 8,4 m/s poussé à fond, arrêt au relâchement), caméra au doigt, tir
+en avançant (deux doigts) qui touche l'adversaire, visée, saut, rechargement, choix
+d'une arme en la touchant, atout et grenade, pause et reprise, écran « tourne ton
+téléphone » ; enfin cache-cache : le joueur caché sur mobile n'a ni tir ni visée,
+change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `57`.
 
 ```bash
 npm install --no-save playwright
@@ -469,6 +557,7 @@ npm run test:modes
 npm run test:hunt
 npm run test:cache
 npm run test:multi
+npm run test:mobile
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -574,11 +663,13 @@ duel-zone/
 │       │   ├── Characters.ts  Personnages cartoon animés
 │       │   ├── Materials.ts   Matériaux toon, contours, textures procédurales
 │       │   ├── Audio.ts       Sons et musique synthétisés (Web Audio)
-│       │   └── Input.ts       Clavier, souris, Pointer Lock
+│       │   ├── Input.ts       Clavier, souris, Pointer Lock (et entrées tactiles)
+│       │   └── touchMapping.ts Joystick virtuel → touches, détection du mobile
 │       ├── network/
 │       │   ├── SocketClient.ts  Connexion Socket.IO, session, accusés de réception
 │       │   └── NetworkState.ts  Horloge serveur, tampon d'instantanés, interpolation
-│       ├── ui/                MainMenu, Lobby, HUD, Results, Settings, PauseMenu
+│       ├── ui/                MainMenu, Lobby, HUD, Results, Settings, PauseMenu,
+│       │                      TouchControls (commandes tactiles), keys (libellés PC / mobile)
 │       └── styles/main.css
 ├── server/
 │   └── src/
@@ -696,7 +787,10 @@ client (rendu) utilisent la même définition.
 - `shared/maps/builders.ts` fournit les briques : `enclosure` (sol + murs + murs
   invisibles), `ramp`, `hollowBuilding` (bâtiment creux avec portes et toit
   accessible), `rail`, et `symmetric` qui crée la moitié opposée de la carte par
-  symétrie centrale.
+  symétrie centrale, et `scaleMap` qui agrandit une carte entière (×1,4 pour les
+  arènes actuelles : blocs, objets, marquages, apparitions, trousses, brouillard).
+- Les points d'apparition aléatoires sont calculés automatiquement à partir des
+  blocs (`shared/sim/spawnGrid.ts`) : rien à déclarer.
 - Le `style` (`factory`, `city`, `space`, `desert`) choisit les textures, le ciel et
   les décors lointains dans `client/src/game/Maps.ts`.
 - `npm test` vérifie automatiquement la nouvelle carte (symétrie, lignes de vue,
@@ -714,14 +808,37 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   **MODE / ARÈNE** ramène tous les joueurs au salon.
 - Parties à plusieurs : pas d'équipes (chacun pour soi uniquement) ; la Chasse reste
   à 2 joueurs ; on ne rejoint pas un match déjà commencé. Les arènes ont été dessinées
-  pour des duels : à 5, elles sont plus encombrées, et les apparitions (6 points par
-  arène) peuvent tomber près d'un adversaire. L'équilibre à 3, 4 ou 5 joueurs
+  pour des duels puis agrandies de 40 % : à 5, elles restent plus encombrées qu'à 2.
+  L'équilibre à 3, 4 ou 5 joueurs
   (notamment le cache-cache : points, durées, ondes) n'a été testé que par des robots,
   pas par de vrais joueurs.
+- **Mobile** : pas d'aide à la visée. Viser au doigt est moins précis qu'à la souris,
+  donc un joueur sur téléphone est désavantagé face à un joueur sur ordinateur (les
+  règles sont les mêmes pour tous ; ajouter une aide à la visée serait un choix
+  d'équilibre à faire ensemble). Le joystick donne 8 directions, comme le clavier
+  (pas de marche lente selon l'inclinaison). Pas de gyroscope ni de manette.
+- Mobile : les commandes ont été vérifiées dans Chromium avec un iPhone **émulé**
+  (écran tactile, plusieurs doigts), pas sur de vrais téléphones ni dans Safari. Le
+  confort (taille et place des boutons, sensibilité), la fluidité (le jeu est en 3D :
+  un téléphone ancien peut ramer, même en qualité basse) et la chauffe restent à
+  essayer sur de vrais appareils. Sur iPhone, le plein écran passe par l'ajout à
+  l'écran d'accueil.
 - Chaque joueur supplémentaire ajoute de la charge (rendu et réseau) : sur une petite
   machine, préférer la qualité « Basse » à 5 joueurs.
-- Les modes à réapparition n'ont pas de protection d'apparition : le point
-  d'apparition le plus éloigné et hors de vue de l'adversaire est choisi à la place.
+- Les modes à réapparition n'ont pas de protection d'apparition : le point est tiré
+  au sort loin des adversaires et hors de leur vue à la place.
+- Apparitions aléatoires : à deux, les positions de départ ne sont plus symétriques ;
+  l'un peut tomber près d'un toit ou d'une arme mieux placée que l'autre. Elles ne
+  sont jamais en vue l'une de l'autre, mais l'équité n'a été vérifiée que par des
+  tests automatiques, pas par de vrais joueurs.
+- Arènes agrandies : les décors (bâtiments, objets) grandissent avec l'arène ; les
+  marches et rampes restent franchissables à pied (vérifié par l'exploration
+  automatique), mais les trajets sont plus longs. Les objets de déguisement du
+  cache-cache ont grandi aussi (limites de taille ajustées à l'échelle de l'arène).
+- Spectateur : le joueur suivi est vu à travers les instantanés du serveur (100 ms de
+  retard environ, comme les adversaires) ; un joueur invisible (Discrète) n'est pas
+  proposé. Au cache-cache, un joueur trouvé peut suivre un joueur encore caché : rien
+  n'empêche de révéler sa cachette au chercheur hors du jeu (voix, message).
 - Chasse : la balle traverse le muret mais pas le reste du décor ; un trou se voit mal
   à 20 m sans viser (clic droit pour la lunette). L'équilibre des points et des durées
   n'a été testé que par des robots, pas par de vrais joueurs.
