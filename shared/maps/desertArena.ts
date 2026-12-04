@@ -5,7 +5,7 @@
  * Ruines pour le combat rapproché, tour de guet pour le tir à longue
  * distance, arche rocheuse, oasis et étal de marché.
  */
-import { box, enclosure, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, symmetric } from './builders';
+import { box, enclosure, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, scaleMap, symmetric } from './builders';
 import type { BoxDef, DecalDef, MapDef, PropDef, SpawnPair } from './types';
 
 const HALF_X = 32;
@@ -103,7 +103,7 @@ const spawns: SpawnPair[] = [
   { a: { pos: [-24, SPAWN_Y, 18], yaw: -Math.PI / 2 }, b: { pos: [24, SPAWN_Y, -18], yaw: Math.PI / 2 } },
 ];
 
-export const DESERT_ARENA: MapDef = {
+export const DESERT_ARENA: MapDef = scaleMap({
   id: 'desert-arena',
   name: 'Arène désertique',
   description: 'Un canyon brûlant : pyramide, ruines, tour de guet et oasis.',
@@ -127,4 +127,4 @@ export const DESERT_ARENA: MapDef = {
     floor: 0xe9c48a,
     wall: 0xc8794a,
   },
-};
+});

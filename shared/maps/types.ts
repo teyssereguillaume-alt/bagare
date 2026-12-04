@@ -148,4 +148,6 @@ export interface MapDef {
    */
   medkitSpots: [number, number, number][];
   theme: MapTheme;
+  /** Facteur d'agrandissement appliqué à la description d'origine (1 : taille d'origine). */
+  scale?: number;
 }

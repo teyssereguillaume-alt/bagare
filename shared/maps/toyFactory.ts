@@ -3,7 +3,7 @@
  * Carte symétrique par rotation de 180° autour de l'axe vertical pour garantir
  * l'équité entre les deux joueurs.
  */
-import { box, mirrorBox, mirrorProp, ramp } from './builders';
+import { box, mirrorBox, mirrorProp, ramp, scaleMap } from './builders';
 import type { BoxDef, MapDef, PropDef, SpawnPair } from './types';
 
 const HALF_X = 32;
@@ -133,7 +133,7 @@ const spawns: SpawnPair[] = [
   { a: { pos: [-16, SPAWN_Y, 10], yaw: -Math.PI / 2 }, b: { pos: [16, SPAWN_Y, -10], yaw: Math.PI / 2 } },
 ];
 
-export const TOY_FACTORY: MapDef = {
+export const TOY_FACTORY: MapDef = scaleMap({
   id: 'toy-factory',
   name: 'Usine de jouets',
   description: 'Une usine de jouets abandonnée : passerelles, entrepôts et tapis roulants.',
@@ -157,4 +157,4 @@ export const TOY_FACTORY: MapDef = {
     floor: 0x9aa5b1,
     wall: 0xf2c14e,
   },
-};
+});
