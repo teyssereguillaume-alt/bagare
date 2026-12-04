@@ -140,13 +140,49 @@ try {
     const t = await text(C, '.kf');
     return t.includes('Alice') && t.includes('Bob') ? t : null;
   }, 3000);
+  // « Attends la fin de la manche » au centre, puis dans le bandeau du spectateur.
   const koB = await until(async () => {
     const t = await text(B, '.center-msg');
-    return t.includes('fin de la manche') ? t : null;
+    const sp = await text(B, '.spectate');
+    return t.includes('fin de la manche') ? t : sp.includes('manche suivante') ? sp : null;
   }, 3000);
   await C.p.screenshot({ path: `${SHOTS}/42-fil-eliminations.png` });
   check('A élimine B : la manche continue (3 joueurs debout)', !!bDown && room.phase === 'playing' && pc.sim.alive && pd.sim.alive);
   check('Fil des éliminations chez C ; B attend la fin de la manche', !!feedC && !!koB, `${feedC} • ${koB}`);
+
+  // ------------------------------------------------------------ B, KO, suit un autre joueur
+  const camNear = async (slot: number) => {
+    const i = await info(B);
+    const p = arena.players[slot]!.sim;
+    const [cx, cy, cz] = i.camPos as number[];
+    return { i, d: Math.hypot(cx! - p.x, cz! - p.z), above: cy! - (p.y - CENTER_TO_FEET) };
+  };
+  const followA = await until(async () => {
+    const c = await camNear(0);
+    const banner = await text(B, '.spectate');
+    return c.i.spectating === 0 && c.d < 6 && c.above > 0.8 && banner.includes('Alice') ? { ...c, banner } : null;
+  }, 4000);
+  await sleep(2000); // le « K.O. » central s'efface
+  await B.p.screenshot({ path: `${SHOTS}/42b-spectateur-suit-alice.png` });
+  check(
+    'B, éliminé, suit à la 3ᵉ personne celui qui l’a éliminé (A)',
+    !!followA && JSON.stringify(followA.i.spectateCandidates) === '[0,2,3]',
+    followA ? `caméra à ${followA.d.toFixed(1)} m de A • ${followA.banner}` : 'pas de caméra spectateur',
+  );
+  await B.p.keyboard.down('Space');
+  await sleep(120);
+  await B.p.keyboard.up('Space');
+  const followC = await until(async () => {
+    const c = await camNear(2);
+    const banner = await text(B, '.spectate');
+    return c.i.spectating === 2 && c.d < 6 && banner.includes('Charlie') ? { ...c, banner } : null;
+  }, 3000);
+  await B.p.mouse.down();
+  await sleep(80);
+  await B.p.mouse.up();
+  const followD = await until(async () => ((await info(B)).spectating === 3 ? true : null), 3000);
+  await B.p.screenshot({ path: `${SHOTS}/42c-spectateur-joueur-suivant.png` });
+  check('Espace puis clic : B passe au joueur suivant (C, puis D)', !!followC && !!followD, followC?.banner ?? '');
 
   // ------------------------------------------------------------ Départ de D
   await D.ctx.close();
@@ -256,7 +292,15 @@ try {
     const t = await text(B, '.center-msg');
     return t.includes('TROUVÉ') ? t : null;
   }, 3000);
+  // B, trouvé, suit un autre joueur (le chercheur qui l'a trouvé).
+  const specHs = await until(async () => {
+    const i = await info(B);
+    const sp = await text(B, '.spectate');
+    const c = await text(B, '.center-msg');
+    return i.spectating === 0 && sp.includes('Alice') && c === '' ? sp : null;
+  }, 4000);
   await B.p.screenshot({ path: `${SHOTS}/47-cache-trouve-attend.png` });
+  check('Cache-cache : B, trouvé, suit le chercheur en attendant la fin de la manche', !!specHs, specHs ?? '');
   check('B trouvé : +1 pour A, la manche continue (C encore caché)', !!foundB && room.phase === 'playing' && room.scores[0] === 1 && hs().seeker === 0, `scores ${room.scores.slice(0, 3)}`);
   check('B voit « TROUVÉ ! » et le nombre de joueurs encore cachés', !!centerB, centerB ?? '');
 
