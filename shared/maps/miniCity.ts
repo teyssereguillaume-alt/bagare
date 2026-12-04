@@ -5,7 +5,7 @@
  * au-dessus de l'avenue, toit de la boulangerie, échafaudage du chantier.
  * Combat rapproché : intérieur de la boulangerie, ruelle derrière l'hôtel.
  */
-import { box, enclosure, hollowBuilding, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, symmetric } from './builders';
+import { box, enclosure, hollowBuilding, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, scaleMap, symmetric } from './builders';
 import type { BoxDef, DecalDef, MapDef, PropDef, SpawnPair } from './types';
 
 const HALF_X = 30;
@@ -105,7 +105,7 @@ const spawns: SpawnPair[] = [
   { a: { pos: [-25, SPAWN_Y, -7], yaw: -Math.PI / 2 }, b: { pos: [25, SPAWN_Y, 7], yaw: Math.PI / 2 } },
 ];
 
-export const MINI_CITY: MapDef = {
+export const MINI_CITY: MapDef = scaleMap({
   id: 'mini-city',
   name: 'Ville miniature',
   description: 'Une avenue, une mairie, des toits et des ruelles : combats de rue à hauteur de jouet.',
@@ -129,4 +129,4 @@ export const MINI_CITY: MapDef = {
     floor: 0x5c6370,
     wall: 0xe9c46a,
   },
-};
+});

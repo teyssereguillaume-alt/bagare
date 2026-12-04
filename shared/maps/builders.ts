@@ -6,7 +6,7 @@
  * `mirrorProp` / `mirrorDecal`. Les deux joueurs ont ainsi exactement les mêmes
  * positions, couverts et chemins.
  */
-import type { BoxDef, DecalDef, PropDef } from './types';
+import type { BoxDef, DecalDef, MapDef, PropDef } from './types';
 
 export type V3 = [number, number, number];
 
@@ -173,4 +173,36 @@ export function rail(axis: 'x' | 'z', cx: number, cz: number, length: number, fl
   return axis === 'x'
     ? box('rail', [cx, floorY + 0.5, cz], [length, 1, 0.2])
     : box('rail', [cx, floorY + 0.5, cz], [0.2, 1, length]);
+}
+
+/**
+ * Agrandissement des arènes : chaque arène est décrite à sa taille d'origine,
+ * puis agrandie uniformément (dans les trois directions) de ce facteur. Les
+ * personnages, eux, gardent leur taille : l'arène est plus vaste, les décors
+ * plus imposants, et tout reste cohérent (rampes de même pente, caisses posées
+ * sur leurs plateformes, affiches sur leurs murs, symétrie conservée).
+ */
+export const ARENA_SCALE = 1.4;
+
+const sv = (v: readonly number[], k: number) => v.map((x) => x * k) as V3;
+
+/** Agrandit une arène de `k` (positions, dimensions, décors, brouillard…). */
+export function scaleMap(def: MapDef, k = ARENA_SCALE): MapDef {
+  // Les points d'apparition sont à hauteur du centre du joueur : seule l'altitude du sol est agrandie.
+  const spawnY = (y: number) => (y - 1) * k + 1;
+  return {
+    ...def,
+    scale: (def.scale ?? 1) * k,
+    showcase: { ...def.showcase, pos: [def.showcase.pos[0] * k, def.showcase.pos[1] * k] },
+    decals: def.decals.map((d) => ({ ...d, pos: [d.pos[0] * k, d.pos[1] * k], size: [d.size[0] * k, d.size[1] * k] })),
+    halfSize: [def.halfSize[0] * k, def.halfSize[1] * k],
+    boxes: def.boxes.map((b) => ({ ...b, pos: sv(b.pos, k), size: sv(b.size, k) })),
+    props: def.props.map((p) => ({ ...p, pos: sv(p.pos, k), scale: (p.scale ?? 1) * k })),
+    spawns: def.spawns.map((s) => ({
+      a: { ...s.a, pos: [s.a.pos[0] * k, spawnY(s.a.pos[1]), s.a.pos[2] * k] },
+      b: { ...s.b, pos: [s.b.pos[0] * k, spawnY(s.b.pos[1]), s.b.pos[2] * k] },
+    })),
+    medkitSpots: def.medkitSpots.map((m) => sv(m, k)),
+    theme: { ...def.theme, fogNear: def.theme.fogNear * k, fogFar: def.theme.fogFar * k },
+  };
 }

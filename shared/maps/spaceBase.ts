@@ -4,7 +4,7 @@
  * vue ; passerelle surélevée le long de la coque, laboratoire à toit
  * accessible, rampe de lancement, rover et consoles comme couverts.
  */
-import { box, enclosure, hollowBuilding, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, symmetric } from './builders';
+import { box, enclosure, hollowBuilding, mirrorBox, mirrorDecal, mirrorProp, rail, ramp, scaleMap, symmetric } from './builders';
 import type { BoxDef, DecalDef, MapDef, PropDef, SpawnPair } from './types';
 
 const HALF_X = 30;
@@ -87,7 +87,7 @@ const spawns: SpawnPair[] = [
   { a: { pos: [-26, SPAWN_Y, 15], yaw: -Math.PI / 2 }, b: { pos: [26, SPAWN_Y, -15], yaw: Math.PI / 2 } },
 ];
 
-export const SPACE_BASE: MapDef = {
+export const SPACE_BASE: MapDef = scaleMap({
   id: 'space-base',
   name: 'Base spatiale',
   description: 'Une station en orbite : réacteur, laboratoire, passerelles et rampe de lancement.',
@@ -111,4 +111,4 @@ export const SPACE_BASE: MapDef = {
     floor: 0x8d99ae,
     wall: 0xc8d3e6,
   },
-};
+});
