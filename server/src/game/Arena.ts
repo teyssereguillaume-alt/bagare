@@ -47,6 +47,7 @@ import {
   SLOTS,
 } from '@shared/types/protocol';
 import { shotRandom } from '@shared/sim/spread';
+import { spawnCandidates } from '@shared/sim/spawnGrid';
 import { bodyTarget, eyePosition, explosionDamage, resolveHitscan, spreadDirection, type HitTarget } from './Combat';
 import { LagHistory } from './LagHistory';
 import { ServerPlayer } from './ServerPlayer';
@@ -185,6 +186,8 @@ export class Arena {
   hideSeek: HideSeekState | null = null;
   /** Tirage des déguisements (remplaçable dans les tests). */
   disguiseRandom: () => number = Math.random;
+  /** Tirage des points d'apparition (remplaçable par les tests). */
+  spawnRandom: () => number = Math.random;
   /** Horloge serveur du dernier tick (délais du cache-cache). */
   private now = 0;
 
@@ -568,7 +571,8 @@ export class Arena {
 
   /** Place les joueurs pour une nouvelle manche. */
   resetForRound(pairIndex: number, swapSides: boolean): void {
-    const spots = this.spawnSpots(pairIndex, swapSides);
+    // Chasse : enclos fixes face à face ; ailleurs, apparitions tirées au sort.
+    const spots = this.mode.hunt ? this.spawnSpots(pairIndex, swapSides) : this.randomSpawns(this.inGame.length);
     this.inGame.forEach((p, idx) => {
       const sp = spots[idx]!;
       const s = p.sim;
@@ -601,37 +605,75 @@ export class Arena {
     this.placeMedkits();
   }
 
+  /** Distance visée entre les apparitions, selon la surface de l'arène et le nombre de joueurs. */
+  private spawnSpacing(n: number): number {
+    const [hx, hz] = this.map.halfSize;
+    return Math.sqrt((4 * hx * hz) / Math.max(2, n)) * 0.6;
+  }
+
+  private eyeAt(p: Vec3): Vec3 {
+    return [p[0], p[1] - CENTER_TO_FEET + EYE_HEIGHT, p[2]];
+  }
+
   /**
-   * Réapparition (modes continus) : au point d'apparition le plus éloigné des
-   * adversaires vivants, de préférence hors de leur vue. Vie et munitions
-   * rechargées, arme imposée conservée.
+   * Tire au sort un point d'apparition loin des positions `others` (au moins
+   * `minDist`) et hors de leur vue. Si aucun point ne convient, les exigences
+   * baissent peu à peu (distance, puis ligne de vue) : il y a toujours un point.
+   */
+  private pickSpawn(others: readonly Vec3[], minDist: number): { pos: Vec3; yaw: number } {
+    const cands = spawnCandidates(this.map);
+    if (cands.length === 0) {
+      const sp = this.map.spawns[0]!.a;
+      return { pos: [...sp.pos] as Vec3, yaw: sp.yaw };
+    }
+    let dist = minDist;
+    let hidden = true;
+    for (let round = 0; round < 12; round++) {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const c = cands[Math.min(cands.length - 1, Math.floor(this.spawnRandom() * cands.length))]!;
+        if (others.some((o) => Math.hypot(c[0] - o[0], c[2] - o[2]) < dist)) continue;
+        if (hidden && others.some((o) => this.physics.lineOfSight(this.eyeAt(c), this.eyeAt(o)))) continue;
+        return { pos: [c[0], c[1], c[2]], yaw: this.openYaw(c) };
+      }
+      dist *= 0.8;
+      if (round >= 6) hidden = false;
+    }
+    const c = cands[Math.floor(this.spawnRandom() * cands.length) % cands.length]!;
+    return { pos: [c[0], c[1], c[2]], yaw: this.openYaw(c) };
+  }
+
+  /** Orientation à l'apparition : vers le côté le plus dégagé (au hasard parmi les plus ouverts). */
+  private openYaw(p: Vec3): number {
+    const eye = this.eyeAt(p);
+    const dirs: { yaw: number; free: number }[] = [];
+    for (let k = 0; k < 8; k++) {
+      const yaw = (k / 8) * Math.PI * 2;
+      const d: Vec3 = [-Math.sin(yaw), 0, -Math.cos(yaw)];
+      const hit = this.physics.raycast(eye, d, 40);
+      dirs.push({ yaw, free: hit ? hit.dist : 40 });
+    }
+    const max = Math.max(...dirs.map((d) => d.free));
+    const open = dirs.filter((d) => d.free >= max * 0.75);
+    return open[Math.floor(this.spawnRandom() * open.length) % open.length]!.yaw;
+  }
+
+  /** Apparitions d'une manche : une par joueur, tirées au sort, éloignées et hors de vue les unes des autres. */
+  randomSpawns(n: number): { pos: Vec3; yaw: number }[] {
+    const out: { pos: Vec3; yaw: number }[] = [];
+    const spacing = this.spawnSpacing(n);
+    for (let i = 0; i < n; i++) out.push(this.pickSpawn(out.map((o) => o.pos), spacing));
+    return out;
+  }
+
+  /**
+   * Réapparition (modes continus) : point tiré au sort, loin des adversaires
+   * vivants et hors de leur vue si possible. Vie et munitions rechargées, arme
+   * imposée conservée.
    */
   respawn(slot: PlayerSlot): void {
     const p = this.players[slot]!;
-    const foes = this.inGame.filter((o) => o.slot !== slot && o.sim.alive).map((o) => o.sim);
-    let best: { pos: Vec3; yaw: number } | null = null;
-    let bestScore = -Infinity;
-    for (const pair of this.map.spawns) {
-      for (const sp of [pair.a, pair.b]) {
-        const eye: Vec3 = [sp.pos[0], sp.pos[1] - CENTER_TO_FEET + EYE_HEIGHT, sp.pos[2]];
-        let near = foes.length ? Infinity : 0;
-        let seen = 0;
-        for (const foe of foes) {
-          near = Math.min(near, Math.hypot(sp.pos[0] - foe.x, sp.pos[2] - foe.z));
-          const foeEye: Vec3 = [foe.x, foe.y - CENTER_TO_FEET + EYE_HEIGHT, foe.z];
-          const dir: Vec3 = [foeEye[0] - eye[0], foeEye[1] - eye[1], foeEye[2] - eye[2]];
-          const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-          const wall = this.physics.raycast(eye, [dir[0] / len, dir[1] / len, dir[2] / len], len);
-          if (!(wall !== null && wall.dist < len - 0.5)) seen++;
-        }
-        // Hors de vue de tous d'abord, puis le plus loin de l'adversaire le plus proche.
-        const score = near - seen * 100;
-        if (score > bestScore) {
-          bestScore = score;
-          best = { pos: sp.pos, yaw: sp.yaw };
-        }
-      }
-    }
+    const foes = this.inGame.filter((o) => o.slot !== slot && o.sim.alive).map((o): Vec3 => [o.sim.x, o.sim.y, o.sim.z]);
+    const best = this.pickSpawn(foes, this.spawnSpacing(this.inGame.length) * 0.8);
     if (!best) return;
     const s = p.sim;
     s.x = best.pos[0];
