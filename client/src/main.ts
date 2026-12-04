@@ -13,6 +13,7 @@ import type { RoomStateDTO } from '@shared/types/protocol';
 import { AudioEngine } from './game/Audio';
 import { Game } from './game/Game';
 import { InputManager } from './game/Input';
+import { prefersTouch } from './game/touchMapping';
 import { NetworkState } from './network/NetworkState';
 import { SocketClient } from './network/SocketClient';
 import { Toasts } from './ui/dom';
@@ -22,6 +23,8 @@ import { MainMenu } from './ui/MainMenu';
 import { PauseMenu } from './ui/PauseMenu';
 import { Results } from './ui/Results';
 import { SettingsDialog, loadSettings, saveSettings } from './ui/Settings';
+import { TouchControls } from './ui/TouchControls';
+import { setTouchLabels } from './ui/keys';
 
 type Screen = 'menu' | 'lobby' | 'game';
 
@@ -44,6 +47,11 @@ async function boot(): Promise<void> {
   const toasts = new Toasts(root);
   const hud = new HUD();
   hud.showFps = settings.showFps;
+  // Commandes tactiles : bouton pause = même effet que Échap.
+  const touchUi = new TouchControls(input, () => {
+    if (screen === 'game' && game && room?.phase !== 'matchEnd') input.exitLock();
+  });
+  hud.attachTouch(touchUi);
 
   let screen: Screen = 'menu';
   let room: RoomStateDTO | null = null;
@@ -55,6 +63,8 @@ async function boot(): Promise<void> {
 
   // ---------------------------------------------------------------- Écrans
   const params = new URLSearchParams(window.location.search);
+  // ?tactile=1 : commandes tactiles forcées (essai sur ordinateur, tests).
+  const forceTouch = params.get('tactile') === '1';
   const prefill = (params.get('salle') ?? '').toUpperCase().slice(0, 6);
 
   const setName = (raw: string): string => {
@@ -75,6 +85,7 @@ async function boot(): Promise<void> {
       game?.applySettings(s);
       audio.setVolumes(s.masterVolume, s.sfxVolume, s.musicVolume);
       hud.showFps = s.showFps;
+      applyControls();
     },
     () => undefined,
   );
@@ -148,11 +159,47 @@ async function boot(): Promise<void> {
     click: () => audio.click(),
   });
 
-  root.append(hud.el, results.banner, results.screen, menu.el, lobby.el, pause.el, settingsDialog.el);
+  const rotateHint = document.createElement('div');
+  rotateHint.className = 'rotate-hint';
+  rotateHint.innerHTML = '<div class="rot-phone">📱</div><div class="rot-title">TOURNE TON TÉLÉPHONE</div><div class="rot-text">DUEL ZONE se joue à l’horizontale.</div>';
+  root.append(hud.el, results.banner, results.screen, menu.el, lobby.el, pause.el, settingsDialog.el, rotateHint);
+
+  /** Commandes tactiles ou clavier / souris, selon le réglage et l'appareil. */
+  function applyControls(): void {
+    const on = settings.controls === 'touch' || (settings.controls === 'auto' && (forceTouch || prefersTouch()));
+    setTouchLabels(on);
+    input.setTouch(on);
+    hud.setTouch(on);
+    menu.setTouch(on);
+    lobby.setTouch(on);
+    document.documentElement.classList.toggle('touch', on);
+    // En match, le mode tactile prend la main tout de suite (pas de capture de souris).
+    if (on && screen === 'game' && !pause.visible && room?.phase !== 'matchEnd') input.requestLock();
+  }
+
+  // Plein écran et paysage au premier appui dans le salon ou en match (un geste de
+  // l'utilisateur est obligatoire). Refusé par certains navigateurs (iPhone) : sans
+  // conséquence, la page reste jouable.
+  let fullscreenTried = false;
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      if (!input.touch || fullscreenTried || screen === 'menu') return;
+      fullscreenTried = true;
+      const el = document.documentElement;
+      if (document.fullscreenElement || typeof el.requestFullscreen !== 'function') return;
+      el.requestFullscreen({ navigationUI: 'hide' })
+        .then(() => (window.screen.orientation as unknown as { lock?: (o: string) => Promise<void> } | undefined)?.lock?.('landscape'))
+        .catch(() => undefined);
+    },
+    { capture: true },
+  );
 
   function showScreen(next: Screen): void {
     const prev = screen;
     screen = next;
+    document.documentElement.classList.toggle('in-game', next === 'game');
+    if (next === 'menu') fullscreenTried = false;
     menu.el.classList.toggle('hidden', next !== 'menu');
     if (next === 'lobby') lobby.show();
     else lobby.hide();
@@ -280,6 +327,13 @@ async function boot(): Promise<void> {
       game.setPaused(true);
     }
   });
+  // Mobile : changer d'application met la partie en pause (menu pause au retour).
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && input.touch) {
+      touchUi.reset();
+      if (screen === 'game' && room?.phase !== 'matchEnd') input.exitLock();
+    }
+  });
   canvas.addEventListener('click', () => {
     if (screen === 'game' && room?.phase !== 'matchEnd' && !pause.visible && !settingsDialog.isOpen) input.requestLock();
   });
@@ -300,9 +354,11 @@ async function boot(): Promise<void> {
     look: (pitch: number, yaw?: number) => game?.debugLook(pitch, yaw),
     markers: (points: [number, number, number][] | null) => game?.debugMarkers(points),
     socketId: () => socket.socket.id,
+    touch: () => ({ on: input.touch, locked: input.locked, ...touchUi.debug() }),
   };
 
   showScreen('menu');
+  applyControls();
   bootEl.classList.add('fade');
   setTimeout(() => bootEl.remove(), 600);
 }
