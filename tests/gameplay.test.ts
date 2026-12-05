@@ -78,9 +78,10 @@ function setup(mapId = 'toy-factory') {
 }
 
 describe('grenade', () => {
-  it('une seule grenade par match : lancer, rebonds, explosion retardée', () => {
+  it('une grenade à la fois : lancer, rebonds, explosion retardée', () => {
     const { arena, b, log, run, press, snap } = setup();
-    expect(snap(0).gear?.g).toBe(GRENADE.perMatch);
+    expect(snap(0).gear?.g).toBe(GRENADE.max);
+    expect(snap(0).gear?.gc).toBe(0);
     // Lancée vers le bas, en direction de B (à 3 m) : elle rebondit au sol avant d'exploser.
     b.sim.z = 7;
     run(SIM_DT, 0, 0, { a: [Math.PI, -1.0] });
@@ -88,6 +89,7 @@ describe('grenade', () => {
     const g0 = snap(0).pr.find((p) => p.g === 1);
     expect(g0).toBeDefined();
     expect(snap(0).gear?.g).toBe(0);
+    expect(snap(0).gear?.gc).toBeGreaterThan(GRENADE.cooldown - 0.5);
     // Un second appui ne lance rien.
     press(0, KEY.grenade);
     expect(snap(0).pr.filter((p) => p.g === 1)).toHaveLength(1);
@@ -125,21 +127,41 @@ describe('grenade', () => {
     expect(g.vx).toBeGreaterThanOrEqual(0); // repartie vers l'intérieur
   });
 
-  it("n'est pas rendue à chaque manche, mais à chaque match", () => {
-    const { arena, a, press } = setup();
+  it('une nouvelle grenade toutes les 20 s, et une prête à chaque manche', () => {
+    const { arena, a, run, press, snap } = setup();
+    expect(GRENADE.cooldown).toBe(20);
     press(0, KEY.grenade);
     expect(a.grenades).toBe(0);
+    // Pas avant 20 s…
+    run(GRENADE.cooldown - 1);
+    expect(a.grenades).toBe(0);
+    expect(snap(0).gear?.gc).toBeGreaterThan(0.5);
+    expect(snap(0).gear?.gc).toBeLessThan(1.5);
+    press(0, KEY.grenade);
+    expect(snap(0).pr.filter((p) => p.g === 1)).toHaveLength(0);
+    // … puis une de plus, la réserve ne dépasse pas le maximum.
+    run(1.2);
+    expect(a.grenades).toBe(GRENADE.max);
+    expect(snap(0).gear?.gc).toBe(0);
+    run(GRENADE.cooldown + 1);
+    expect(a.grenades).toBe(GRENADE.max);
+    // Et elle se relance aussitôt.
+    press(0, KEY.grenade);
+    expect(a.grenades).toBe(0);
+    // Nouvelle manche, nouveau match : grenade prête.
     arena.resetForRound(1, true);
-    expect(a.grenades).toBe(GRENADE.refillEachRound ? GRENADE.perMatch : 0);
+    expect(a.grenades).toBe(GRENADE.max);
+    expect(a.grenadeCd).toBe(0);
+    press(0, KEY.grenade);
     arena.resetForMatch();
-    expect(a.grenades).toBe(GRENADE.perMatch);
+    expect(a.grenades).toBe(GRENADE.max);
   });
 
   it('ne se lance pas pendant le compte à rebours', () => {
     const { arena, a, press } = setup();
     arena.setFrozen(true);
     press(0, KEY.grenade);
-    expect(a.grenades).toBe(GRENADE.perMatch);
+    expect(a.grenades).toBe(GRENADE.max);
   });
 });
 

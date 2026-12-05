@@ -7,7 +7,7 @@ import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
 import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES, STANCE, eyeHeightFor } from '@shared/constants/hunt';
-import { CENTER_TO_FEET, EYE_HEIGHT, MAX_INPUTS_PER_PACKET, SIM_DT } from '@shared/constants/game';
+import { CENTER_TO_FEET, EYE_HEIGHT, GRENADE, MAX_INPUTS_PER_PACKET, SIM_DT } from '@shared/constants/game';
 
 const MAX_CATCHUP_STEPS = 15;
 /** Délai maximal entre une touche prédite et sa confirmation par le serveur. */
@@ -46,7 +46,7 @@ import {
 } from '@shared/types/protocol';
 import type { NetworkState } from '../network/NetworkState';
 import type { SocketClient } from '../network/SocketClient';
-import type { HUD } from '../ui/HUD';
+import { grenadeLabel, type HUD } from '../ui/HUD';
 import { emptyStats, type MatchStats } from '../ui/Results';
 import type { GameSettings } from '../ui/Settings';
 import type { AudioEngine } from './Audio';
@@ -1434,7 +1434,7 @@ export class Game {
         const label = g.active > 0 ? `${g.active.toFixed(1)} s` : g.cooldown > 0 ? `${Math.ceil(g.cooldown)} s` : 'PRÊT';
         const fill = g.active > 0 ? g.active / c.duration : g.cooldown > 0 ? 1 - g.cooldown / c.cooldown : 1;
         ability = { icon: '⚡', label, ready: g.active <= 0 && g.cooldown <= 0, fill: Math.round(fill * 50) / 50 };
-        grenade = { icon: '💣', count: g.grenades, ready: g.grenades > 0 };
+        grenade = { icon: '💣', count: g.grenades, ready: g.grenades > 0, label: grenadeLabel(g) };
       }
     }
     return {
@@ -1452,11 +1452,16 @@ export class Game {
     const g = this.myGear;
     if (!g || this.huntVisual || this.hs) return null;
     let grenades = g.g;
+    let grenadeCd = g.gc;
     if (this.grenadeOptimistic) {
       if (performance.now() > this.grenadeOptimistic[1]) this.grenadeOptimistic = null;
-      else grenades = Math.min(grenades, this.grenadeOptimistic[0]);
+      else if (this.grenadeOptimistic[0] < grenades) {
+        // Lancer local pas encore confirmé : la recharge démarre tout de suite à l'écran.
+        grenades = this.grenadeOptimistic[0];
+        if (grenadeCd <= 0) grenadeCd = GRENADE.cooldown;
+      }
     }
-    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades };
+    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd };
   }
 
   /** Touche G : retour immédiat (son, compteur) si le serveur va accepter le lancer. */
@@ -1476,7 +1481,8 @@ export class Game {
     if (!g || !st.alive || st.frozen || (phase !== 'playing' && phase !== 'sudden')) return;
     const left = this.grenadeOptimistic ? this.grenadeOptimistic[0] : g.g;
     if (left <= 0) {
-      this.hud.showNotice('Plus de grenade pour ce match', false, 1400);
+      const cd = this.hudGear()?.grenadeCd ?? g.gc;
+      this.hud.showNotice(`Prochaine grenade dans ${Math.max(1, Math.ceil(cd))} s`, false, 1400);
       return;
     }
     this.grenadeOptimistic = [left - 1, performance.now() + GRENADE_OPTIMISTIC_MS];

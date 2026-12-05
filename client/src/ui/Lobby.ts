@@ -4,6 +4,7 @@
  */
 import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
 import { GRENADE } from '@shared/constants/game';
+import { keyLabel } from './keys';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
 import { MAP_LIST } from '@shared/maps';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
@@ -236,7 +237,7 @@ export class Lobby {
       ? 'Mode Chasse : ni atout de classe, ni grenade, ni trousse de soin. L’arène choisie habille le terrain de chasse (deux enclos face à face).'
       : hide
         ? `Cache-cache : ni atout de classe, ni grenade, ni trousse (seulement la flashbang du joueur caché, touche G ou bouton ✨). Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
-        : `Chaque joueur a aussi ${GRENADE.perMatch} grenade${GRENADE.perMatch > 1 ? 's' : ''} pour tout le match [G], et des trousses de soin apparaissent à des endroits aléatoires.`;
+        : `Chaque joueur a aussi une grenade toutes les ${GRENADE.cooldown} s [${keyLabel.grenade()}], et des trousses de soin apparaissent à des endroits aléatoires.`;
     const myCls = s.players[s.you]?.cls;
     for (const [id, card] of this.classCards) {
       const on = id === myCls;

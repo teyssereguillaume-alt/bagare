@@ -38,6 +38,8 @@ export interface HudGear {
   /** Temps de recharge restant (s). */
   cooldown: number;
   grenades: number;
+  /** Temps avant la prochaine grenade (s ; 0 : réserve pleine). */
+  grenadeCd: number;
 }
 
 interface ScoreBoxEls {
@@ -182,8 +184,8 @@ export class HUD {
     this.abilityState = h('span', { class: 'ab-state' });
     this.abilityFill = h('div', { class: 'ab-fill' });
     this.ability = h('div', { class: 'gear-chip ability' }, this.abilityFill, h('kbd', {}, 'E'), h('div', { class: 'ab-text' }, this.abilityName, this.abilityState));
-    this.grenadeCount = h('span', { class: 'gr-count' }, `×${GRENADE.perMatch}`);
-    this.grenade = h('div', { class: 'gear-chip grenade', title: 'Grenade (1 par match)' }, h('kbd', {}, 'G'), h('span', { class: 'gr-icon' }), this.grenadeCount);
+    this.grenadeCount = h('span', { class: 'gr-count' }, `×${GRENADE.max}`);
+    this.grenade = h('div', { class: 'gear-chip grenade', title: `Grenade (une toutes les ${GRENADE.cooldown} s)` }, h('kbd', {}, 'G'), h('span', { class: 'gr-icon' }), this.grenadeCount);
 
     this.el = h(
       'div',
@@ -224,6 +226,9 @@ export class HUD {
   attachTouch(t: TouchControls): void {
     this.touchUi = t;
     this.el.prepend(t.el);
+    // La lunette du sniper passe sous les commandes tactiles (sinon elle masque
+    // les boutons de tir, de visée… pendant qu'on vise).
+    this.el.prepend(this.scope);
   }
 
   /** Disposition tactile (boutons à l'écran, HUD réorganisé). */
@@ -380,14 +385,15 @@ export class HUD {
     const c = getClass(g.cls);
     const st = g.active > 0 ? 'active' : g.cooldown > 0 ? 'cooldown' : 'ready';
     const label = st === 'active' ? `${g.active.toFixed(1)} s` : st === 'cooldown' ? `${Math.ceil(g.cooldown)} s` : 'PRÊT';
-    const key = `${g.cls}|${st}|${label}|${g.grenades}|${alive}`;
+    const grLabel = grenadeLabel(g);
+    const key = `${g.cls}|${st}|${label}|${grLabel}|${alive}`;
     if (key !== this.gearKey) {
       this.gearKey = key;
       this.ability.style.setProperty('--cls', c.color);
       this.ability.className = `gear-chip ability ${st}${alive ? '' : ' off'}`;
       this.abilityName.textContent = c.ability.toUpperCase();
       this.abilityState.textContent = label;
-      this.grenadeCount.textContent = `×${g.grenades}`;
+      this.grenadeCount.textContent = grLabel;
       this.grenade.classList.toggle('empty', g.grenades <= 0);
       this.overlay.className = `ability-overlay${st === 'active' ? ` on cls-${g.cls}` : ''}`;
     }
@@ -544,4 +550,9 @@ export class HUD {
     this.setBlindfold(null);
     this.setSpectating(null);
   }
+}
+
+/** Grenades en réserve (« ×1 »), ou temps avant la prochaine (« 12 s »). */
+export function grenadeLabel(g: { grenades: number; grenadeCd: number }): string {
+  return g.grenades > 0 || g.grenadeCd <= 0 ? `×${g.grenades}` : `${Math.ceil(g.grenadeCd)} s`;
 }

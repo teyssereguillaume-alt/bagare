@@ -11,7 +11,7 @@
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { startServer } from '../server/src/index';
-import { CENTER_TO_FEET, GRENADE } from '@shared/constants/game';
+import { CENTER_TO_FEET } from '@shared/constants/game';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -300,6 +300,32 @@ try {
   const switched = await until(() => (pb.sim.weapon === 2 ? true : null), 2500);
   check('Toucher l’emplacement 3 : Bob prend la 3ᵉ arme', !!switched, `arme ${pb.sim.weapon}`);
 
+  // Lunette du sniper : les boutons restent visibles et utilisables par-dessus.
+  const slot4 = await center(B, '.weapon-slots .wslot:nth-child(4)');
+  await f.tap(slot4.x, slot4.y);
+  await until(() => (pb.sim.weapon === 3 ? true : null), 2500);
+  await sleep(700);
+  await f.tap(aimBtn.x, aimBtn.y);
+  const scoped = await until(async () => ((await B.p.locator('.scope').isVisible()) ? true : null), 3000);
+  // La lunette ne capte pas les doigts : on la rend « touchable » le temps du
+  // test pour savoir si elle est dessinée par-dessus un bouton.
+  const onTop = await B.p.evaluate(() => {
+    const scope = document.querySelector('.scope') as HTMLElement;
+    scope.style.setProperty('pointer-events', 'auto', 'important');
+    const res = Array.from(document.querySelectorAll('.t-btn:not(.off)')).map((b) => {
+      const r = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { c: (b as HTMLElement).className, ok: !!hit && b.contains(hit) };
+    });
+    scope.style.removeProperty('pointer-events');
+    return res;
+  });
+  await B.p.screenshot({ path: `${SHOTS}/59-mobile-lunette.png` });
+  await f.tap(aimBtn.x, aimBtn.y);
+  const unscoped = await until(() => (!pb.sim.aiming ? true : null), 2000);
+  const hidden = (onTop as { c: string; ok: boolean }[]).filter((b) => !b.ok).map((b) => b.c);
+  check('Lunette du sniper : tous les boutons tactiles restent au premier plan', !!scoped && onTop.length >= 6 && hidden.length === 0 && !!unscoped, hidden.join(', ') || `${onTop.length} boutons`);
+
   // Atout de classe et grenade.
   const abilityBtn = await center(B, '.t-btn.ability');
   await f.tap(abilityBtn.x, abilityBtn.y);
@@ -310,8 +336,13 @@ try {
   const thrown = await until(() => (pb.grenades < grenadesBefore ? true : null), 2000);
   await sleep(400);
   const grLabel = await text(B, '.t-btn.grenade .t-count');
+  const grBox = (await B.p.locator('.t-btn.grenade').boundingBox())!;
   await B.p.screenshot({ path: `${SHOTS}/54-mobile-atout-grenade.png` });
-  check('Boutons ⚡ et 💣 : atout activé, grenade lancée (compteur à jour)', !!ability && !!thrown && grLabel === `×${GRENADE.perMatch - 1}`, grLabel);
+  check(
+    'Boutons ⚡ et 💣 : atout activé, grenade lancée, recharge de 20 s affichée ; 💣 en haut à droite',
+    !!ability && !!thrown && /^(19|20) s$/.test(grLabel) && grBox.y < 80 && grBox.x + grBox.width > vw - 80,
+    `${grLabel} • bouton en (${Math.round(grBox.x)}, ${Math.round(grBox.y)})`,
+  );
 
   // Pause.
   const pauseBtn = await center(B, '.t-btn.pause');

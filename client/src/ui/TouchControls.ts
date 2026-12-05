@@ -23,7 +23,7 @@ export interface TouchButtons {
   /** Atout (ou « changer d'objet » au cache-cache) : icône, ou null si absent. */
   ability: { icon: string; label: string; ready: boolean; fill: number } | null;
   /** Grenade (ou flashbang) : nombre restant (null : illimité), ou null si absent. */
-  grenade: { icon: string; count: number | null; ready: boolean } | null;
+  grenade: { icon: string; count: number | null; ready: boolean; label?: string } | null;
 }
 
 type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade';
@@ -182,7 +182,7 @@ export class TouchControls {
     this.buttons.grenade.classList.toggle('off', !b.grenade);
     if (b.grenade) {
       this.grenadeIcon.textContent = b.grenade.icon;
-      this.grenadeCount.textContent = b.grenade.count === null ? '' : `×${b.grenade.count}`;
+      this.grenadeCount.textContent = b.grenade.label ?? (b.grenade.count === null ? '' : `×${b.grenade.count}`);
       this.buttons.grenade.classList.toggle('wait', !b.grenade.ready);
     }
   }

@@ -166,8 +166,10 @@ export interface GearSnap {
   a: number;
   /** Temps de recharge restant (s). */
   cd: number;
-  /** Grenades restantes. */
+  /** Grenades en réserve. */
   g: number;
+  /** Temps avant la prochaine grenade (s ; 0 : réserve pleine). */
+  gc: number;
 }
 
 export interface Snapshot {

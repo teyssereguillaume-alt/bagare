@@ -2264,11 +2264,12 @@ html.touch .hud {
   background: rgba(34, 199, 184, 0.55);
   transform-origin: bottom;
 }
+/* Grenade en haut à droite : loin du pouce qui tire et vise (pas d'appui par mégarde). */
 .t-btn.grenade {
-  width: 50px;
-  height: 50px;
-  right: calc(var(--safe-r) + 186px);
-  bottom: calc(var(--safe-b) + 92px);
+  width: 52px;
+  height: 52px;
+  right: calc(var(--safe-r) + 12px);
+  top: 10px;
 }
 .t-btn.pause {
   width: 42px;
@@ -2308,7 +2309,7 @@ html.touch .hud {
   touch-action: none;
 }
 .hud.touch .killfeed {
-  top: 66px;
+  top: 70px;
   transform: scale(0.8);
   transform-origin: top right;
 }

@@ -165,7 +165,7 @@ passage en plein écran (taille revérifiée à chaque image).
 | Sauter | Bouton **⤒** |
 | Recharger | Bouton **↻** |
 | Changer d'arme | Toucher l'arme dans la barre en bas de l'écran |
-| Atout de classe / grenade | Boutons **⚡** et **💣** (recharge et grenades restantes affichées dessus) |
+| Atout de classe / grenade | Bouton **⚡** (en bas, près du tir) et bouton **💣** **en haut à droite**, loin du pouce pour éviter les lancers par mégarde (recharge affichée dessus) |
 | Cache-cache (joueur caché) | **🔄** change d'objet, **✨** lance la flashbang |
 | Spectateur (K.O. à 3 ou plus) | **⤒** : joueur suivant |
 | Pause | Bouton **II** en haut à gauche (changer d'application met aussi en pause) |
@@ -218,11 +218,14 @@ ne peut donc pas le révéler.
 
 ### Grenade et trousses de soin
 
-- **Grenade** : **1 par joueur pour tout le match** (non rendue entre les manches,
-  rendue en cas de revanche). Touche **G** : elle est lancée dans la direction du
-  regard, rebondit sur les murs et le sol, puis explose après 2,2 s (jusqu'à
-  100 dégâts de zone, rayon 6 m, la moitié pour le lanceur). Le nombre de grenades se
-  règle dans `shared/constants/game.ts` (`GRENADE.perMatch`).
+- **Grenade** : **une toutes les 20 s**, sur ordinateur comme sur mobile. Chaque
+  joueur en a une prête au début de chaque manche ; après un lancer, la suivante
+  arrive 20 s plus tard (compte à rebours affiché à la place de « ×1 »), même si
+  le joueur meurt entre-temps ; jamais plus d'une en réserve. Touche **G** (bouton
+  **💣** sur mobile) : elle est lancée dans la direction du regard, rebondit sur les
+  murs et le sol, puis explose après 2,2 s (jusqu'à 100 dégâts de zone, rayon 6 m,
+  la moitié pour le lanceur). Le serveur décompte la recharge. Délai et réserve se
+  règlent dans `shared/constants/game.ts` (`GRENADE.cooldown`, `GRENADE.max`).
 - **Trousses de soin** : **4 par manche**, placées à des endroits tirés au hasard parmi
   10 emplacements par arène (5 de chaque côté, symétriques, dont un en hauteur). Une
   trousse rend **50 PV** (sans dépasser 100). Elle est visible de loin grâce à un
@@ -248,7 +251,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
   éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
   et hors de leur vue si possible, avec sa vie et ses munitions pleines.
   Les trousses de soin réapparaissent 20 s après avoir été ramassées. La grenade
-  reste unique pour tout le match.
+  revient toutes les 20 s, comme dans les autres modes.
 - **Fin du temps** dans ces modes : le meilleur score gagne. En cas d'égalité,
   **prolongation** de 60 s : le prochain point gagne. Toujours à égalité : le joueur
   qui a infligé le plus de dégâts gagne ; sinon **match nul**.
@@ -423,8 +426,10 @@ Socket.IO à un vrai serveur :
   autre, et choix de la classe (refusé pendant un match, valeur inconnue ignorée,
   classe transmise à l'arène, atout et trousses présents dans les instantanés).
 - **Classes, grenade, trousses** (`tests/gameplay.test.ts`) :
-  - une seule grenade par match, rebond sur un mur au lieu de le traverser, explosion
-    à la fin de la mèche, dégâts à l'adversaire, aucun lancer pendant le gel ;
+  - une grenade à la fois, puis une nouvelle 20 s après (pas avant, jamais plus d'une
+    en réserve, une prête à chaque manche), rebond sur un mur au lieu de le
+    traverser, explosion à la fin de la mèche, dégâts à l'adversaire, aucun lancer
+    pendant le gel ;
   - Camouflage : le serveur envoie une fausse position à l'adversaire pendant 5 s ;
   - Blindage : dégâts réduits, y compris en mort subite ;
   - Radar : signaux pour les pas et les tirs, y compris contre un adversaire camouflé ;
@@ -497,7 +502,7 @@ Ce test pilote deux navigateurs Chromium réels :
 - prêt, Pointer Lock, déplacements synchronisés, tir, rechargement ;
 - 4 trousses affichées, radar sonore (E) qui signale les pas de l'adversaire,
   camouflage (E) : l'adversaire disparaît pendant 5 s puis réapparaît ;
-- grenade (G) visible chez l'adversaire, puis refusée au second essai ;
+- grenade (G) visible chez l'adversaire, puis compte à rebours de 20 s avant la suivante ;
 - pause, abandon, écran de victoire, puis retour au salon avec
 « MODE / ARÈNE » et choix de l'arène désertique. Des captures d'écran sont
 enregistrées dans `e2e-screenshots/`.
@@ -551,10 +556,11 @@ lancé sans clic ni capture de souris, aucun bouton qui en recouvre un autre, pu
 chaque commande vérifiée **par son effet sur le serveur** : joystick (marche à
 5,6 m/s, course à 8,4 m/s poussé à fond, arrêt au relâchement), caméra au doigt, tir
 en avançant (deux doigts) qui touche l'adversaire, visée, saut, rechargement, choix
-d'une arme en la touchant, atout et grenade, pause et reprise, écran « tourne ton
+d'une arme en la touchant, lunette du sniper qui laisse tous les boutons au premier
+plan, atout et grenade (bouton 💣 en haut à droite, recharge de 20 s affichée), pause et reprise, écran « tourne ton
 téléphone » et image 3D sans déformation après rotation (rapport largeur / hauteur
 suivi, champ élargi à la verticale, normal à l'horizontale) ; enfin cache-cache : le joueur caché sur mobile n'a ni tir ni visée,
-change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `58`.
+change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `59`.
 
 ```bash
 npm install --no-save playwright

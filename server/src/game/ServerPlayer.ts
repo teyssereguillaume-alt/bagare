@@ -24,7 +24,9 @@ export class ServerPlayer {
   abilityT = 0;
   /** Recharge de l'atout (s). */
   abilityCd = 0;
-  grenades: number = GRENADE.perMatch;
+  grenades: number = GRENADE.max;
+  /** Temps avant la prochaine grenade (s), décompté par le serveur. */
+  grenadeCd = 0;
   /** Touches de l'entrée précédente (détection des appuis). */
   prevKeys = 0;
   /** Position montrée à l'adversaire pendant le Camouflage (dernière position visible). */

@@ -249,7 +249,10 @@ export class Arena {
 
   /** Début de match : grenades rendues. */
   resetForMatch(): void {
-    for (const p of this.inGame) p.grenades = this.mode.hunt || this.mode.hideSeek ? 0 : GRENADE.perMatch;
+    for (const p of this.inGame) {
+      p.grenades = this.grenadesAllowed ? GRENADE.max : 0;
+      p.grenadeCd = 0;
+    }
     this.hideSeek = null;
     this.hunt = this.mode.hunt ? { walls: createHuntWalls(), holes: [], shooter: 0, step: 'hide', turn: 0 } : null;
   }
@@ -596,7 +599,9 @@ export class Arena {
       p.abilityCd = 0;
       p.ghost = null;
       p.radarStep = 0;
-      if (GRENADE.refillEachRound) p.grenades = GRENADE.perMatch;
+      // Une grenade prête au début de chaque manche, puis une toutes les 20 s.
+      p.grenades = this.grenadesAllowed ? GRENADE.max : 0;
+      p.grenadeCd = 0;
     });
     this.projectiles = [];
     this.grenades = [];
@@ -879,6 +884,14 @@ export class Arena {
       } else if (p.abilityCd > 0) {
         p.abilityCd = Math.max(0, p.abilityCd - dt);
       }
+      // Recharge des grenades : une de plus toutes les 20 s (même mort).
+      if (p.grenadeCd > 0) {
+        p.grenadeCd -= dt;
+        if (p.grenadeCd <= 0) {
+          p.grenades = Math.min(GRENADE.max, p.grenades + 1);
+          p.grenadeCd = p.grenades < GRENADE.max ? GRENADE.cooldown : 0;
+        }
+      }
     }
   }
 
@@ -1049,7 +1062,13 @@ export class Arena {
     }
     if (this.hunt || !this.canAct(p) || p.grenades <= 0) return;
     p.grenades--;
+    if (p.grenadeCd <= 0) p.grenadeCd = GRENADE.cooldown;
     this.launchGrenade(p, false);
+  }
+
+  /** Modes avec grenades (ni Chasse ni cache-cache). */
+  private get grenadesAllowed(): boolean {
+    return !this.mode.hunt && !this.mode.hideSeek;
   }
 
   private launchGrenade(p: ServerPlayer, flash: boolean): void {
@@ -1269,7 +1288,7 @@ export class Arena {
       me: me ? { ...me.sim, mag: me.sim.mag.slice(), reserve: me.sim.reserve.slice() } : null,
       ack: me ? me.lastProcessedSeq : -1,
       hp: me ? me.hp : 0,
-      gear: me ? { c: classIndex(me.cls), a: Math.max(0, me.abilityT), cd: me.abilityCd, g: me.grenades } : null,
+      gear: me ? { c: classIndex(me.cls), a: Math.max(0, me.abilityT), cd: me.abilityCd, g: me.grenades, gc: Math.max(0, me.grenadeCd) } : null,
       mk: this.medkits.filter((m) => m.respawnAt === 0).map((m) => [m.id, m.pos[0], m.pos[1], m.pos[2]]),
       zone: this.zoneSnap(),
       ra: 0,

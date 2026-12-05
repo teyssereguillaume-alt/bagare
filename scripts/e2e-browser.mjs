@@ -231,7 +231,7 @@ try {
   const cdA = await A.page.evaluate(() => window.__duelzone.info().gear?.cd ?? 0);
   check('Recharge de l’atout après utilisation', cdA > 15, `${cdA.toFixed(1)} s`);
 
-  // ---- Grenade (1 par match)
+  // ---- Grenade (une toutes les 20 s)
   await A.page.keyboard.press('KeyG');
   const chip = await A.page.locator('.gr-count').textContent();
   const flying = await until(B.page, () => window.__duelzone.info().grenadesInFlight > 0, 3000, 'grenade vue par B').catch(() => false);
@@ -239,8 +239,12 @@ try {
   const gLeft = await until(A.page, () => { const g = window.__duelzone.info().gear; return g && g.g === 0 ? 'ok' : null; }, 3000, 'grenade décomptée').catch(() => null);
   await A.page.keyboard.press('KeyG');
   await sleep(500);
-  const gAfter = await A.page.evaluate(() => window.__duelzone.info().gear?.g);
-  check('Grenade lancée (G), visible chez l’adversaire, plus aucune ensuite', chip === '×0' && !!flying && gLeft === 'ok' && gAfter === 0, `HUD ${chip}, restantes ${gAfter}`);
+  const gAfter = await A.page.evaluate(() => window.__duelzone.info().gear);
+  check(
+    'Grenade lancée (G), visible chez l’adversaire ; la suivante dans 20 s (compte à rebours affiché)',
+    /^(19|20) s$/.test(chip ?? '') && !!flying && gLeft === 'ok' && gAfter?.g === 0 && gAfter.gc > 15 && gAfter.gc <= 20,
+    `HUD ${chip}, restantes ${gAfter?.g}, prochaine dans ${gAfter?.gc?.toFixed(1)} s`,
+  );
   await until(B.page, () => window.__duelzone.info().grenadesInFlight === 0, 5000, 'explosion').catch(() => null);
 
   // Rapproche B de A pour une capture en jeu

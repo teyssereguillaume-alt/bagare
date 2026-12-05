@@ -85,8 +85,10 @@ export const MAX_HORIZONTAL_SPEED = SPRINT_SPEED * 1.05;
  * manches, sauf si `refillEachRound` vaut true).
  */
 export const GRENADE = {
-  perMatch: 1,
-  refillEachRound: false,
+  /** Grenades en réserve au plus (une prête au début de chaque manche). */
+  max: 1,
+  /** Une grenade de plus toutes les 20 s (tant que la réserve n'est pas pleine). */
+  cooldown: 20,
   /** Identifiant d'arme utilisé dans les événements (fil des éliminations). */
   weaponId: 5,
   name: 'Grenade',
