@@ -333,10 +333,31 @@ try {
   await sleep(500);
   const rot = await B.p.locator('.rotate-hint').isVisible();
   await B.p.screenshot({ path: `${SHOTS}/56-mobile-vertical.png` });
+  // Image 3D à la verticale : rapport largeur / hauteur suivi, champ vertical
+  // élargi (sinon la vue horizontale se réduit à une fente et paraît écrasée).
+  const canvasRatio = () =>
+    B.p.evaluate(() => {
+      const c = document.getElementById('game-canvas') as HTMLCanvasElement;
+      return { css: c.clientWidth / c.clientHeight, buf: c.width / c.height };
+    });
+  const viewV = (await info(B)).view;
+  const cvV = await canvasRatio();
+  await B.p.addStyleTag({ content: '.rotate-hint{opacity:0 !important}' });
+  await sleep(200);
+  await B.p.screenshot({ path: `${SHOTS}/58-mobile-vertical-3d.png` });
   await B.p.setViewportSize({ width: vw, height: vh });
   await sleep(400);
   const rotGone = !(await B.p.locator('.rotate-hint').isVisible());
+  const viewH = (await info(B)).view;
+  const cvH = await canvasRatio();
   check('À la verticale : « TOURNE TON TÉLÉPHONE » ; à l’horizontale : le jeu', rot && rotGone);
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
+  check(
+    'Rotation : image 3D sans déformation (rapport suivi, champ élargi à la verticale, normal à l’horizontale)',
+    near(viewV.aspect, vh / vw) && near(cvV.css, vh / vw) && near(cvV.buf, vh / vw) && near(viewV.zoom, Math.sqrt(vh / vw)) && near(viewV.vmZoom, viewV.zoom) &&
+      near(viewH.aspect, vw / vh) && near(cvH.buf, vw / vh) && viewH.zoom === 1 && viewH.vmZoom === 1,
+    `verticale ${viewV.aspect.toFixed(2)} zoom ${viewV.zoom.toFixed(2)} • horizontale ${viewH.aspect.toFixed(2)} zoom ${viewH.zoom}`,
+  );
 
   // ------------------------------------------------------------ Cache-cache sur mobile
   // Bob quitte la partie (menu pause), Alice gagne par abandon, Bob revient dans la

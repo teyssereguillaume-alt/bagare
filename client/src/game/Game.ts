@@ -236,7 +236,18 @@ export class Game {
 
     this.applyQuality(this.quality);
     this.resize();
-    window.addEventListener('resize', () => this.resize());
+    // Rotation d'un téléphone, barre d'adresse qui apparaît, plein écran :
+    // l'événement « resize » arrive parfois avant que la page ait pris sa
+    // nouvelle taille (iOS, Android). On revérifie un peu plus tard, et la
+    // boucle de rendu compare de toute façon la taille à chaque image.
+    const later = () => {
+      this.resize();
+      for (const ms of [120, 350, 800]) setTimeout(() => this.syncSize(), ms);
+    };
+    window.addEventListener('resize', later);
+    window.addEventListener('orientationchange', later);
+    window.visualViewport?.addEventListener('resize', later);
+    document.addEventListener('fullscreenchange', later);
     input.onWeaponCycle = (dir) => {
       if (this.mode !== 'match') return;
       this.desiredWeapon = (this.desiredWeapon + dir + WEAPON_COUNT) % WEAPON_COUNT;
@@ -337,9 +348,20 @@ export class Game {
     return base * this.dynamicScale;
   }
 
+  /** Dernière taille (px CSS) appliquée au rendu. */
+  private viewSize = { w: 0, h: 0 };
+
+  /** Redimensionne si la taille affichée du canvas a changé depuis le dernier rendu. */
+  private syncSize(): void {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const hgt = this.canvas.clientHeight || window.innerHeight;
+    if (w !== this.viewSize.w || hgt !== this.viewSize.h) this.resize();
+  }
+
   resize(): void {
     const w = this.canvas.clientWidth || window.innerWidth;
     const hgt = this.canvas.clientHeight || window.innerHeight;
+    this.viewSize = { w, h: hgt };
     this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, hgt, false);
     this.cam.setAspect(w / hgt);
@@ -1144,6 +1166,7 @@ export class Game {
     const dt = Math.min(0.1, rawDt);
     this.time += dt;
     this.trackPerformance(rawDt);
+    this.syncSize();
     if (this.mode === 'menu') this.frameMenu(dt);
     else this.frameMatch(dt);
     this.mapVisual?.update(dt, this.time);
@@ -1364,7 +1387,8 @@ export class Game {
     // HUD
     const spreadDeg = effectiveSpread(w, st.aiming, speed, st.grounded);
     const fovRad = (this.cam.camera.fov * Math.PI) / 180;
-    const spreadPx = (Math.tan((spreadDeg * Math.PI) / 180) / Math.tan(fovRad / 2)) * (window.innerHeight / 2);
+    const halfTan = Math.tan(fovRad / 2) / this.cam.camera.zoom;
+    const spreadPx = (Math.tan((spreadDeg * Math.PI) / 180) / halfTan) * (window.innerHeight / 2);
     this.hud.frame({
       hp: this.local.hp,
       weapon: st.weapon,
@@ -1833,6 +1857,13 @@ export class Game {
     const other = this.net.interpolatePlayer(firstFoe);
     return {
       mode: this.mode,
+      view: {
+        css: [this.viewSize.w, this.viewSize.h],
+        aspect: this.cam.camera.aspect,
+        fov: this.cam.camera.fov,
+        zoom: this.cam.camera.zoom,
+        vmZoom: this.viewModel.camera.zoom,
+      },
       map: this.map.id,
       slot: this.mySlot,
       phase: this.room?.phase,

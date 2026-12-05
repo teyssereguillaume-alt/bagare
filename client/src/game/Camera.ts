@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { MAX_PITCH } from '@shared/constants/game';
+import { portraitZoom } from './viewport';
 
 export class FPSCamera {
   readonly camera: THREE.PerspectiveCamera;
@@ -26,6 +27,8 @@ export class FPSCamera {
 
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
+    // En portrait, champ vertical élargi pour ne pas écraser l'image (voir viewport.ts).
+    this.camera.zoom = portraitZoom(aspect);
     this.camera.updateProjectionMatrix();
   }
 

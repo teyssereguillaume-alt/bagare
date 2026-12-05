@@ -150,6 +150,10 @@ tactile est le pointeur principal (réglage **Paramètres → Commandes** : auto
 tactiles ou clavier et souris ; `?tactile=1` dans l'adresse les force sur ordinateur).
 On joue **à l'horizontale** : tenu à la verticale, le jeu affiche « Tourne ton
 téléphone ». Ordinateurs et mobiles jouent ensemble dans les mêmes salles.
+À la verticale (menus, salon), l'image 3D n'est pas écrasée : le champ de vision
+vertical s'élargit pour garder une vue horizontale correcte (≈ 65–70° au lieu de
+≈ 50°), et l'image suit chaque rotation, apparition de la barre d'adresse ou
+passage en plein écran (taille revérifiée à chaque image).
 
 | Action | Commande tactile |
 |---|---|
@@ -391,7 +395,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**147 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**150 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -449,6 +453,9 @@ Socket.IO à un vrai serveur :
   exactement les touches du clavier (8 directions, jamais deux touches opposées),
   zone morte au centre, course seulement poussé à fond vers l'avant, doigt hors du
   cercle borné au rayon.
+- **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
+  paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
+  115° de champ vertical ; progressif et borné.
 - **Apparitions aléatoires** (`tests/spawns.test.ts`, 18 tests) : sur les 4 arènes, à
   2, 3 et 5 joueurs et sur 8 tirages chacun, points tirés parmi les cases libres,
   éloignés les uns des autres et hors de vue (à 2 et 3) ; points différents d'une
@@ -545,8 +552,9 @@ chaque commande vérifiée **par son effet sur le serveur** : joystick (marche �
 5,6 m/s, course à 8,4 m/s poussé à fond, arrêt au relâchement), caméra au doigt, tir
 en avançant (deux doigts) qui touche l'adversaire, visée, saut, rechargement, choix
 d'une arme en la touchant, atout et grenade, pause et reprise, écran « tourne ton
-téléphone » ; enfin cache-cache : le joueur caché sur mobile n'a ni tir ni visée,
-change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `57`.
+téléphone » et image 3D sans déformation après rotation (rapport largeur / hauteur
+suivi, champ élargi à la verticale, normal à l'horizontale) ; enfin cache-cache : le joueur caché sur mobile n'a ni tir ni visée,
+change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `58`.
 
 ```bash
 npm install --no-save playwright

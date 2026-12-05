@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { WEAPONS, type WeaponId } from '@shared/constants/weapons';
 import { addOutline, starTexture, toon } from './Materials';
+import { portraitZoom } from './viewport';
 
 export interface WeaponModel {
   group: THREE.Group;
@@ -210,6 +211,7 @@ export class WeaponViewModel {
 
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
+    this.camera.zoom = portraitZoom(aspect);
     this.camera.updateProjectionMatrix();
   }
 
