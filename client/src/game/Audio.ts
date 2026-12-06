@@ -280,8 +280,26 @@ export class AudioEngine {
     this.noise(out, t + 0.04, 0.25, 0.5, 'bandpass', 900, 1.5, 2500);
   }
 
+  /** Piégeur : pose d'une mine (« clac » magnétique, discret). */
+  minePlace(): void {
+    const out = this.spatial(null, 0.55);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.06, 'square', 900, 500, 0.2);
+    this.noise(out, t, 0.08, 0.35, 'bandpass', 1800, 2);
+    this.tone(out, t + 0.07, 0.1, 'sine', 1500, 1500, 0.12);
+  }
+
+  /** Mine déclenchée : bips d'alerte rapides, juste avant l'explosion. */
+  mineBeep(pos: Vec3 | null): void {
+    const out = this.spatial(pos, 1.1);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    for (let i = 0; i < 3; i++) this.tone(out, t + i * 0.07, 0.05, 'square', 2600, 2600, 0.3);
+  }
+
   /** Activation (ou fin) d'un atout. */
-  ability(cls: 'stealth' | 'support' | 'action', on: boolean, pos: Vec3 | null): void {
+  ability(cls: 'stealth' | 'support' | 'action' | 'trapper', on: boolean, pos: Vec3 | null): void {
     const out = this.spatial(pos, pos ? 1 : 0.7);
     if (!out) return;
     const t = this.ctx!.currentTime;
@@ -292,6 +310,10 @@ export class AudioEngine {
     if (cls === 'stealth') {
       this.noise(out, t, 0.5, 0.6, 'bandpass', 4000, 1, 400);
       this.tone(out, t, 0.45, 'sine', 900, 180, 0.3);
+    } else if (cls === 'trapper') {
+      // Détonation : bip de télécommande.
+      this.tone(out, t, 0.08, 'square', 1700, 1700, 0.25);
+      this.tone(out, t + 0.1, 0.12, 'square', 2300, 2300, 0.25);
     } else if (cls === 'support') {
       this.tone(out, t, 0.12, 'sine', 1200, 1200, 0.3);
       this.tone(out, t + 0.15, 0.3, 'sine', 1600, 1600, 0.25);

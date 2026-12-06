@@ -8,6 +8,7 @@ import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES, STANCE, eyeHeightFor } from '@shared/constants/hunt';
 import { CENTER_TO_FEET, EYE_HEIGHT, GRENADE, MAX_INPUTS_PER_PACKET, SIM_DT } from '@shared/constants/game';
+import { MINE, NO_WEAPON } from '@shared/constants/trapper';
 
 const MAX_CATCHUP_STEPS = 15;
 /** Délai maximal entre une touche prédite et sa confirmation par le serveur. */
@@ -54,6 +55,7 @@ import { FPSCamera } from './Camera';
 import { PLAYER_COLORS } from './Characters';
 import { Effects, type ProjectileVisual } from './Effects';
 import { GearVisuals } from './Gear';
+import { MineVisuals } from './Mines';
 import { HideSeekVisuals } from './HideSeek';
 import { HuntWallsVisual } from './HuntWalls';
 import type { InputManager } from './Input';
@@ -73,7 +75,7 @@ interface LocalRocket {
   age: number;
 }
 
-const CLASS_COLOR: Record<ClassId, number> = { stealth: 0x8e5cf7, support: 0x22c7b8, action: 0xff6b35 };
+const CLASS_COLOR: Record<ClassId, number> = { stealth: 0x8e5cf7, support: 0x22c7b8, action: 0xff6b35, trapper: 0xe0a800 };
 /** Durée pendant laquelle le lancer de grenade local est affiché avant confirmation. */
 const GRENADE_OPTIMISTIC_MS = 800;
 /** Durée d'affichage de la flèche de l'indice (cache-cache), en ms. */
@@ -139,6 +141,13 @@ export class Game {
   onLocalDeathChange: (dead: boolean) => void = () => undefined;
   private wasAlive = true;
   private readonly gear = new GearVisuals();
+  /** Mines du piégeur (les miennes bien visibles, celles des autres discrètes). */
+  private readonly mineVis = new MineVisuals();
+  /** Nombre de mines posées par le joueur local (dernier instantané). */
+  private myMines = 0;
+  /** Bouton de pose maintenu (une mine par appui) et heure de la dernière pose (son). */
+  private mineKeyHeld = false;
+  private lastMinePlace = -10;
   /** Atout et grenades du joueur local (dernier instantané). */
   private myGear: GearSnap | null = null;
   /** Lancer de grenade local en attente de confirmation : [nombre affiché, échéance]. */
@@ -231,6 +240,7 @@ export class Game {
     this.players = SLOTS.map((i) => new RemotePlayer(i, outline));
     for (const p of this.players) this.scene.add(p.avatar.root);
     this.scene.add(this.gear.group);
+    this.scene.add(this.mineVis.group);
     this.scene.add(this.hideSeekVis.group);
     this.local = new LocalPlayer(physics.mover);
 
@@ -464,6 +474,7 @@ export class Game {
     this.hud.hide();
     this.effects.clear();
     this.gear.clear();
+    this.mineVis.clear();
     this.myGear = null;
     const [a, b] = this.menuPair;
     for (const p of this.players) p.avatar.root.visible = p === a || p === b;
@@ -493,6 +504,7 @@ export class Game {
     }
     this.effects.clear();
     this.gear.clear();
+    this.mineVis.clear();
     this.myGear = null;
     this.grenadeOptimistic = null;
     this.hud.clearTransient();
@@ -573,6 +585,7 @@ export class Game {
         // Nouvelle manche
         this.effects.clear();
         this.gear.clear();
+        this.mineVis.clear();
         this.hideSeekVis.clear();
         this.lastHintDirs = null;
         this.flashEnd = 0;
@@ -618,6 +631,7 @@ export class Game {
         this.placeVictoryScene(s);
         this.hud.setCenter('', '', false);
         this.gear.clear();
+        this.mineVis.clear();
       }
     }
     if (s.pausedUntil > 0) {
@@ -639,6 +653,9 @@ export class Game {
       this.myGear = s.gear;
     }
     if (this.room?.phase !== 'matchEnd') {
+      const mines = s.mn ?? [];
+      this.myMines = mines.filter((m) => m.o === this.mySlot).length;
+      for (const p of this.mineVis.sync(mines, this.mySlot)) this.audio.mineBeep({ x: p.x, y: p.y, z: p.z });
       this.gear.syncMedkits(s.mk);
       this.zone = s.zone;
       this.gear.setZone(s.zone, this.mySlot);
@@ -776,9 +793,11 @@ export class Game {
     const cfg = getClass(ev.cls);
     this.audio.ability(ev.cls, !ev.ended, mine ? null : { x: pos.x, y: pos.y, z: pos.z });
     // Nuage coloré là où l'adversaire disparaît / réapparaît, ou active son Blindage.
-    if (!mine && ev.cls !== 'support') this.effects.puff(pos.clone().setY(pos.y - CENTER_TO_FEET), CLASS_COLOR[ev.cls], ev.cls === 'stealth' ? 34 : 18);
+    if (!mine && ev.cls !== 'support' && ev.cls !== 'trapper') this.effects.puff(pos.clone().setY(pos.y - CENTER_TO_FEET), CLASS_COLOR[ev.cls], ev.cls === 'stealth' ? 34 : 18);
     if (mine) {
-      if (!ev.ended) this.hud.showNotice(`${cfg.ability.toUpperCase()} ACTIVÉ (${cfg.duration} s)`, false, 1600);
+      if (ev.cls === 'trapper') {
+        if (!ev.ended) this.hud.showNotice('DÉTONATION : tes mines explosent !', false, 1600);
+      } else if (!ev.ended) this.hud.showNotice(`${cfg.ability.toUpperCase()} ACTIVÉ (${cfg.duration} s)`, false, 1600);
       else this.hud.showNotice(`${cfg.ability} terminé — recharge ${cfg.cooldown} s`, false, 1800);
     } else if (!ev.ended) {
       const who = this.names[ev.slot] ?? 'Un adversaire';
@@ -786,6 +805,7 @@ export class Game {
         stealth: `${who} est devenu invisible !`,
         support: `${who} écoute tes pas et tes tirs (radar) !`,
         action: `${who} active son Blindage !`,
+        trapper: `${who} fait sauter ses mines !`,
       };
       this.hud.showNotice(msg[ev.cls], true, 2200);
     }
@@ -1175,6 +1195,7 @@ export class Game {
     this.updateFlashed();
     this.effects.update(dt, this.cam.camera);
     this.gear.update(dt);
+    this.mineVis.update(dt);
     this.render();
   }
 
@@ -1228,7 +1249,9 @@ export class Game {
     if (controllable && s.alive) this.cam.look(look.dx, look.dy, this.settings.sensitivity, this.settings.invertY);
     const wk = this.input.consumeWeaponKey();
     const locked = this.local.state.lockedWeapon;
-    if (wk !== null && controllable) {
+    if (wk !== null && controllable && locked === NO_WEAPON) {
+      this.hud.showNotice(`Le piégeur n’a pas d’arme : ${keyLabel.mine().toLowerCase()} pour poser une mine`, false, 1600);
+    } else if (wk !== null && controllable) {
       if (locked >= 0 && wk !== locked) this.hud.showNotice('Arme imposée par le mode de jeu', false, 1200);
       else this.desiredWeapon = wk;
     }
@@ -1248,13 +1271,21 @@ export class Game {
     // le jeu reste à vitesse réelle (les entrées partent en plusieurs paquets).
     while (this.acc >= SIM_DT && batch.length < MAX_CATCHUP_STEPS) {
       this.acc -= SIM_DT;
-      const k = controllable ? this.input.sampleKeys() : 0;
+      let k = controllable ? this.input.sampleKeys() : 0;
       if (!s.alive) {
         // Spectateur : clic ou Espace (front montant) pour suivre le joueur suivant.
         const pressed = k & (KEY.fire | KEY.jump);
         if (pressed & ~this.specKeys) this.specNext = true;
         this.specKeys = pressed;
       } else this.specKeys = 0;
+      // Piégeur : pas d'arme ; le tir (clic, bouton TIR) pose une mine, comme la touche G.
+      if (s.alive && this.isTrapper) {
+        if (k & KEY.fire) k |= KEY.grenade;
+        k &= ~(KEY.fire | KEY.aim | KEY.reload);
+        const down = (k & KEY.grenade) !== 0;
+        if (down && !this.mineKeyHeld) this.onLocalMineKey();
+        this.mineKeyHeld = down;
+      }
       const cmd: InputCmd = { s: this.local.nextSeq(), k, y: this.cam.yaw, p: this.cam.pitch, w: this.desiredWeapon };
       if (k & KEY.fire) cmd.rt = Math.round(this.net.renderTime());
       const prevPos = this.tmpV2.set(s.x, s.y, s.z).clone();
@@ -1266,7 +1297,7 @@ export class Game {
       else if (k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
       if (res.reloadStarted && !wasReloading) this.audio.reload(WEAPONS[st.weapon]!.id);
       if (st.weapon !== prevWeapon) this.audio.switchWeapon();
-      if (k & KEY.grenade) this.onLocalGrenadeKey();
+      if (k & KEY.grenade && !this.isTrapper) this.onLocalGrenadeKey();
       if (res.jumped) this.audio.jump();
       if (res.landed) {
         this.audio.land();
@@ -1360,7 +1391,7 @@ export class Game {
     const reloadProg = st.reload > 0 ? 1 - st.reload / w.reloadTime : -1;
     const switchProg = st.switchT > 0 ? 1 - st.switchT / w.switchTime : -1;
     this.viewModel.update(dt, {
-      weapon: st.weapon,
+      weapon: this.isTrapper ? NO_WEAPON : st.weapon,
       speed,
       grounded: st.grounded,
       sprinting: st.sprinting,
@@ -1371,6 +1402,9 @@ export class Game {
       lookDy: this.lookDy,
       visible: alive && !matchEnded && st.stance !== STANCE.prone && st.stance !== STANCE.prop,
     });
+    // Piégeur : fantôme de la prochaine mine (même calcul que le serveur).
+    if (this.isTrapper && alive && !matchEnded) this.updateMinePreview();
+    else this.mineVis.setPreview(null);
     this.huntVisual?.update();
     // Sans arme (proie de la chasse, joueur déguisé) : ni viseur ni munitions.
     this.hud.setProne((st.stance === STANCE.prone || st.stance === STANCE.prop) && alive && !matchEnded);
@@ -1404,6 +1438,7 @@ export class Game {
       ping: this.net.rtt,
       locked: this.input.locked,
       gear: this.hudGear(),
+      mines: this.isTrapper ? { placed: this.myMines, max: MINE.max } : null,
       touch: this.input.touch ? this.touchButtons(alive, matchEnded) : null,
     });
   }
@@ -1437,6 +1472,18 @@ export class Game {
         grenade = { icon: '💣', count: g.grenades, ready: g.grenades > 0, label: grenadeLabel(g) };
       }
     }
+    if (this.isTrapper) {
+      // Piégeur : le bouton de tir pose une mine ; ni visée, ni rechargement, ni grenade.
+      return {
+        fire: playing,
+        fireLabel: { icon: '🧨', label: 'MINE' },
+        aim: false,
+        reload: false,
+        jump: playing || (!matchEnded && this.spectating !== null),
+        ability,
+        grenade: null,
+      };
+    }
     return {
       fire: armed,
       aim: armed,
@@ -1462,6 +1509,37 @@ export class Game {
       }
     }
     return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd };
+  }
+
+  /** Surface visée à moins de 3 m, sinon le sol sous les pieds : là où le serveur posera la mine. */
+  private updateMinePreview(): void {
+    const s = this.local.state;
+    const eye: Vec3 = [s.x, s.y - CENTER_TO_FEET + eyeHeightFor(s.stance, EYE_HEIGHT), s.z];
+    const dir = aimDirection(this.cam.yaw, this.cam.pitch) as Vec3;
+    const hit = this.physics.raycast(eye, dir, MINE.placeRange) ?? this.physics.raycast([s.x, s.y - CENTER_TO_FEET + 0.3, s.z], [0, -1, 0], 1.5);
+    if (!hit) {
+      this.mineVis.setPreview(null);
+      return;
+    }
+    const n = new THREE.Vector3(...hit.normal).normalize();
+    this.mineVis.setPreview(new THREE.Vector3(...hit.point).addScaledVector(n, MINE.surfaceOffset), n);
+  }
+
+  /** Le joueur local joue le piégeur (aucune arme, imposé par le serveur). */
+  private get isTrapper(): boolean {
+    return this.local.state.lockedWeapon === NO_WEAPON;
+  }
+
+  /** Piégeur : retour immédiat à la pose d'une mine (geste, son) ; le serveur place la mine. */
+  private onLocalMineKey(): void {
+    const st = this.local.state;
+    const phase = this.room?.phase;
+    if (!st.alive || st.frozen || (phase !== 'playing' && phase !== 'sudden')) return;
+    if (this.time - this.lastMinePlace < MINE.placeCooldown) return;
+    this.lastMinePlace = this.time;
+    this.viewModel.placeMine();
+    this.audio.minePlace();
+    if (this.myMines >= MINE.max) this.hud.showNotice(`${MINE.max} mines au plus : la plus ancienne disparaît`, false, 1400);
   }
 
   /** Touche G : retour immédiat (son, compteur) si le serveur va accepter le lancer. */
@@ -1816,6 +1894,7 @@ export class Game {
   debugGearPreview(on: boolean): [number, number, number] | null {
     if (this.mode !== 'menu') return null;
     this.gear.clear();
+    this.mineVis.clear();
     if (!on) return null;
     const [, b] = this.players;
     const p = b.avatar.root.position;
@@ -1898,6 +1977,11 @@ export class Game {
       gear: this.myGear,
       medkits: this.gear.medkitCount,
       grenadesInFlight: this.gear.grenadeCount,
+      trapper: this.isTrapper,
+      myMines: this.myMines,
+      mines: this.mineVis.debug(),
+      minePreview: this.mineVis.previewVisible,
+      viewWeapon: this.isTrapper ? NO_WEAPON : this.local.state.weapon,
       pings: this.pings,
       gameMode: this.room?.mode,
       zone: this.zone,

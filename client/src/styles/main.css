@@ -1614,7 +1614,7 @@ input[type='range'] {
 /* ------------------------------------------------------------ Classes (salon) */
 .class-picker {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 8px;
 }
@@ -1987,6 +1987,18 @@ p.small {
 }
 
 /* ------------------------------------------------------------ Mode Chasse */
+/* Piégeur : pas d'arme (mines posées à la place des munitions). */
+.hud.trapper .weapon-slots,
+.hud.trapper .reload-ring {
+  display: none;
+}
+.t-btn.fire.mine {
+  background: rgba(224, 168, 0, 0.94);
+}
+.class-card.unavailable {
+  opacity: 0.5;
+  filter: grayscale(0.7);
+}
 .class-picker.dimmed {
   opacity: 0.45;
   filter: grayscale(0.6);

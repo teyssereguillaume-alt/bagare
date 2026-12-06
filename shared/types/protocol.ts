@@ -158,6 +158,25 @@ export interface ProjectileSnap {
   fl?: 1;
 }
 
+/**
+ * Mine du piégeur. Le poseur reçoit toutes ses mines ; un adversaire ne reçoit
+ * que celles qu'il a en vue directe et à courte distance (elles sont discrètes).
+ */
+export interface MineSnap {
+  i: number;
+  /** Poseur. */
+  o: PlayerSlot;
+  x: number;
+  y: number;
+  z: number;
+  /** Normale de la surface (sol, mur…). */
+  nx: number;
+  ny: number;
+  nz: number;
+  /** 0 : en cours d'armement ; 1 : armée ; 2 : déclenchée (explose dans un instant). */
+  s: 0 | 1 | 2;
+}
+
 /** État de l'atout et des grenades du destinataire. */
 export interface GearSnap {
   /** Index de la classe dans CLASSES. */
@@ -183,6 +202,8 @@ export interface Snapshot {
   hp: number;
   /** Atout et grenades du destinataire. */
   gear: GearSnap | null;
+  /** Mines visibles par le destinataire (absent : aucune). */
+  mn?: MineSnap[];
   /** Trousses de soin disponibles : [id, x, y (sol), z]. */
   mk: [number, number, number, number][];
   /** Roi de la colline : zone de contrôle (null dans les autres modes). */

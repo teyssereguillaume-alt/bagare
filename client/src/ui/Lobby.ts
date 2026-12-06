@@ -2,7 +2,8 @@
  * Salon d'attente d'une salle privée : code à partager, joueurs, choix de
  * l'arène, bouton PRÊT.
  */
-import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
+import { CLASSES, classAllowed, effectiveClass, getClass, type ClassId } from '@shared/constants/classes';
+import { MINE } from '@shared/constants/trapper';
 import { GRENADE } from '@shared/constants/game';
 import { keyLabel } from './keys';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
@@ -89,7 +90,7 @@ export class Lobby {
         { class: `class-card cls-${c.id}`, role: 'radio', 'aria-checked': 'false', 'data-class': c.id },
         h('span', { class: 'class-icon' }, CLASS_ICON[c.id]),
         h('span', { class: 'class-name' }, c.name),
-        h('span', { class: 'class-ability' }, `[E] ${c.ability} • ${c.duration} s`),
+        h('span', { class: 'class-ability' }, c.id === 'trapper' ? `[E] ${c.ability}` : `[E] ${c.ability} • ${c.duration} s`),
         h('span', { class: 'class-desc' }, c.description),
         h('span', { class: 'class-cd' }, `Recharge : ${c.cooldown} s`),
       ) as HTMLButtonElement;
@@ -239,10 +240,20 @@ export class Lobby {
         ? `Cache-cache : ni atout de classe, ni grenade, ni trousse (seulement la flashbang du joueur caché, touche G ou bouton ✨). Le joueur caché prend l’apparence des objets de l’arène choisie ; le chercheur a toutes les armes sauf le lance-roquettes.`
         : `Chaque joueur a aussi une grenade toutes les ${GRENADE.cooldown} s [${keyLabel.grenade()}], et des trousses de soin apparaissent à des endroits aléatoires.`;
     const myCls = s.players[s.you]?.cls;
+    const mode = getMode(s.mode);
     for (const [id, card] of this.classCards) {
       const on = id === myCls;
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
+      // Piégeur (sans arme) : pas dans les modes à arme imposée ; il joue alors « Action ».
+      const off = !classAllowed(mode, id) && !mode.hunt && !mode.hideSeek;
+      card.classList.toggle('unavailable', off);
+      card.title = off ? `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}` : '';
+    }
+    if (myCls === 'trapper' && !classAllowed(mode, 'trapper') && !mode.hunt && !mode.hideSeek) {
+      this.gearNote.textContent = `Le piégeur n’a pas d’arme : dans ce mode (arme imposée), tu joueras la classe ${getClass(effectiveClass(mode, 'trapper')).name}. ${this.gearNote.textContent}`;
+    } else if (myCls === 'trapper' && classAllowed(mode, 'trapper')) {
+      this.gearNote.textContent = `Piégeur : pas d’arme ni de grenade. ${keyLabel.mine()} pose une mine (au sol ou sur un mur, 3 m devant toi au plus), 5 à la fois. Elles s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m et blessent jusqu’à ${fr(MINE.splashRadius)} m. Des trousses de soin apparaissent à des endroits aléatoires.`;
     }
     // Deux joueurs : face-à-face avec « VS » ; au-delà : grille de toutes les places.
     if (count <= 2) {
@@ -274,11 +285,16 @@ export class Lobby {
 
 const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈' };
 
-const CLASS_ICON: Record<ClassId, string> = { stealth: '👻', support: '📡', action: '🛡️' };
+const CLASS_ICON: Record<ClassId, string> = { stealth: '👻', support: '📡', action: '🛡️', trapper: '🧨' };
 
 function classBadge(cls: ClassId): HTMLElement {
   const c = getClass(cls);
   const el = h('span', { class: 'badge cls', title: `${c.ability} : ${c.description}` }, `${CLASS_ICON[cls]} ${c.name.toUpperCase()}`);
   el.style.setProperty('--cls', c.color);
   return el;
+}
+
+/** Nombre décimal à la française (1,5). */
+function fr(n: number): string {
+  return String(n).replace('.', ',');
 }

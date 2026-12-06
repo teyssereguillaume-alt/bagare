@@ -22,5 +22,7 @@ export const keyLabel = {
   aim: () => (touch ? 'bouton 🔍' : 'clic droit'),
   move: () => (touch ? 'joystick' : 'ZQSD'),
   next: () => (touch ? 'bouton SAUT' : 'clic ou Espace'),
+  /** Piégeur : poser une mine. */
+  mine: () => (touch ? 'Le bouton MINE' : 'Clic gauche ou G'),
   resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
 };

@@ -5,6 +5,7 @@
 import { getClass, type ClassId } from '@shared/constants/classes';
 import { GRENADE, MAX_HEALTH } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
+import { MINE } from '@shared/constants/trapper';
 import { WEAPONS } from '@shared/constants/weapons';
 import { SLOTS, type KillFeedEvent, type RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
@@ -27,6 +28,8 @@ export interface HudFrame {
   locked: boolean;
   /** Atout de classe et grenades du joueur local. */
   gear: HudGear | null;
+  /** Piégeur : mines posées (à la place des munitions), null sinon. */
+  mines?: { placed: number; max: number } | null;
   /** Boutons tactiles à afficher (null hors mode tactile). */
   touch?: TouchButtons | null;
 }
@@ -344,13 +347,21 @@ export class HUD {
     this.lastHp = hp;
     this.vignette.style.opacity = hp > 0 && hp <= 30 ? String(0.35 + (30 - hp) / 60) : '0';
 
-    // Munitions
+    // Munitions (piégeur : mines posées / maximum)
     const w = WEAPONS[f.weapon]!;
     const mag = f.mag[f.weapon] ?? 0;
-    this.mag.textContent = String(mag);
-    this.mag.classList.toggle('low', mag <= Math.ceil(w.magSize * 0.25));
-    this.res.textContent = `/ ${f.reserve[f.weapon] ?? 0}`;
-    this.wname.textContent = w.name;
+    this.el.classList.toggle('trapper', !!f.mines);
+    if (f.mines) {
+      this.mag.textContent = String(f.mines.placed);
+      this.mag.classList.remove('low');
+      this.res.textContent = `/ ${f.mines.max}`;
+      this.wname.textContent = 'MINES POSÉES';
+    } else {
+      this.mag.textContent = String(mag);
+      this.mag.classList.toggle('low', mag <= Math.ceil(w.magSize * 0.25));
+      this.res.textContent = `/ ${f.reserve[f.weapon] ?? 0}`;
+      this.wname.textContent = w.name;
+    }
     this.slots.forEach((el, i) => {
       el.classList.toggle('active', i === f.weapon);
       el.classList.toggle('empty', (f.mag[i] ?? 0) + (f.reserve[i] ?? 0) === 0);
@@ -377,7 +388,8 @@ export class HUD {
 
   private updateGear(g: HudGear | null, alive: boolean): void {
     this.ability.classList.toggle('hidden', !g);
-    this.grenade.classList.toggle('hidden', !g);
+    // Le piégeur n'a pas de grenade.
+    this.grenade.classList.toggle('hidden', !g || g.cls === 'trapper');
     if (!g) {
       this.gearKey = '';
       return;
@@ -525,7 +537,7 @@ export class HUD {
   }
 
   feed(ev: KillFeedEvent, names: readonly string[]): void {
-    const wp = ev.weapon === GRENADE.weaponId ? GRENADE.name : (WEAPONS[ev.weapon]?.name ?? '');
+    const wp = ev.weapon === GRENADE.weaponId ? GRENADE.name : ev.weapon === MINE.weaponId ? MINE.name : (WEAPONS[ev.weapon]?.name ?? '');
     const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim] ?? '?');
     const row =
       ev.killer === null || ev.killer === ev.victim

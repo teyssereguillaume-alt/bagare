@@ -16,6 +16,7 @@ import {
   WALK_SPEED,
 } from '../constants/game';
 import { HUNT, STANCE } from '../constants/hunt';
+import { NO_WEAPON } from '../constants/trapper';
 import { WEAPONS, WEAPON_COUNT, fireInterval } from '../constants/weapons';
 import { KEY, type InputCmd } from '../types/protocol';
 import type { SimState } from './state';
@@ -87,9 +88,11 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
   const prone = s.stance === STANCE.prone;
   const restricted = prone || s.stance === STANCE.hunter;
   // Cache-cache : le joueur déguisé se déplace librement mais n'a pas d'arme.
-  const unarmed = prone || s.stance === STANCE.prop;
+  // Piégeur : pas d'arme non plus, et il court dès qu'il avance.
+  const trapper = s.lockedWeapon === NO_WEAPON;
+  const unarmed = prone || s.stance === STANCE.prop || trapper;
   s.aiming = active && !unarmed && (k & KEY.aim) !== 0 && s.switchT <= 0;
-  s.sprinting = active && !restricted && (k & KEY.sprint) !== 0 && fwd > 0 && !s.aiming;
+  s.sprinting = active && !restricted && ((k & KEY.sprint) !== 0 || trapper) && fwd > 0 && !s.aiming;
   let maxSpeed = s.sprinting ? SPRINT_SPEED : WALK_SPEED;
   if (s.aiming) maxSpeed = AIM_SPEED * weapon.aimMoveFactor;
   if (prone) maxSpeed = HUNT.crawlSpeed;

@@ -166,8 +166,8 @@ describe('grenade', () => {
 });
 
 describe('classes et atouts', () => {
-  it('définit les trois classes demandées', () => {
-    expect(CLASSES.map((c) => c.id)).toEqual(['stealth', 'support', 'action']);
+  it('définit les quatre classes (dont le piégeur)', () => {
+    expect(CLASSES.map((c) => c.id)).toEqual(['stealth', 'support', 'action', 'trapper']);
     expect(getClass('stealth').duration).toBe(5);
     expect(getClass('support').duration).toBe(5);
     expect(getClass('action').duration).toBe(3);

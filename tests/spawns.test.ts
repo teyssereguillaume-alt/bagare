@@ -158,8 +158,13 @@ describe('apparitions aléatoires : comportement', () => {
     b!.sim.alive = false;
     Object.assign(b!.sim, { x: 0, z: 0 });
     const near = new Set<boolean>();
-    arena.spawnRandom = Math.random;
-    for (let k = 0; k < 60; k++) {
+    // Tirage pseudo-aléatoire à graine fixe : test reproductible (Math.random le rendait aléatoire).
+    let seed = 12345;
+    arena.spawnRandom = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let k = 0; k < 200; k++) {
       arena.respawn(a!.slot);
       near.add(Math.hypot(a!.sim.x, a!.sim.z) < 12);
     }

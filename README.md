@@ -138,6 +138,7 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Changer d'arme | 1 à 5, ou molette |
 | Atout de classe | E |
 | Lancer la grenade | G |
+| Piégeur : poser une mine | Clic gauche ou G |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -211,6 +212,38 @@ serveur.
 | **Discrète** | Camouflage | Invisible pour l'adversaire : il ne te voit plus et n'entend plus tes pas. Tes tirs restent audibles. | 5 s | 25 s |
 | **Support** | Radar sonore | Des flèches autour du viseur indiquent la direction des bruits de l'adversaire : pas (turquoise), tirs (orange), grenade (jaune). Fonctionne aussi contre un adversaire camouflé. | 5 s | 20 s |
 | **Action** | Blindage | Bulle dorée : seulement 25 % des dégâts subis. En mort subite, une touche ne suffit plus à te faire perdre la manche. | 3 s | 25 s |
+| **Piégeur** | Détonation | Fait exploser à distance toutes ses mines armées (seulement s'il en a). Voir ci-dessous. | instantané | 20 s |
+
+#### Piégeur
+
+Le piégeur **n'a pas d'arme ni de grenade** : il pose des **mines** et **court en
+permanence** (il court dès qu'il avance, sans Maj ; il ne peut ni tirer ni viser).
+
+- **Pose** : clic gauche ou **G** (bouton **🧨 MINE** sur mobile, à la place du
+  tir). La mine se colle à la surface visée — **sol, mur, caisse** — à 3 m au plus
+  devant soi ; si rien n'est visé à portée, elle est posée au sol sous ses pieds.
+  Un fantôme jaune montre où elle ira. Une pose toutes les 0,8 s.
+- **5 mines à la fois** : à la 6e, la première posée disparaît. Le HUD affiche
+  « MINES POSÉES 3 / 5 » à la place des munitions.
+- **Armement** : 1,5 s après la pose (pas de mine jetée sous les pieds d'un adversaire).
+- **Déclenchement** : un adversaire à **1,5 m** ou moins, en vue directe de la mine
+  (pas à travers un mur). Le piégeur ne déclenche pas ses propres mines.
+- **Explosion** 0,25 s après le déclenchement (bips d'alerte), dans un rayon de
+  **3,5 m** : jusqu'à 100 dégâts au contact, en décroissant avec la distance (environ
+  60 à 1,4 m, une quinzaine à 3 m). Marcher dessus est mortel ou presque ; la frôler en
+  courant blesse. Le piégeur n'est ni blessé ni soufflé par ses mines. Au fil des
+  éliminations : « Mine ».
+- **Discrètes pour les autres, visibles pour le piégeur** : il voit toutes ses
+  mines, de loin, jaunes et noires avec contour, voyant (orange pendant l'armement,
+  puis vert) et cercle de déclenchement au sol. Les autres joueurs ne voient qu'une
+  petite galette terne, sans contour, avec un bref éclat rouge toutes les 2 s, et
+  seulement **à moins de 9 m et en vue directe** : le serveur n'envoie pas les autres
+  mines, un client modifié ne peut donc pas les révéler.
+- Les mines restent après la mort du piégeur et disparaissent à la manche suivante
+  (ou s'il quitte la partie).
+- **Modes** : duel classique, match à mort et roi de la colline. Dans les modes à
+  arme imposée (course aux armes, duel de snipers) la carte est grisée et le joueur
+  qui l'a choisie joue **Action** ; la Chasse et le cache-cache n'ont pas de classes.
 
 Le camouflage n'est pas un simple effet visuel. Pendant qu'il dure, le serveur
 n'envoie plus la vraie position du joueur camouflé à l'adversaire : un client modifié
@@ -369,6 +402,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:cache` | Mode Cache-cache joué dans deux vrais navigateurs (voir §6) |
 | `npm run test:multi` | Partie à 4 puis cache-cache à 3, dans quatre vrais navigateurs (voir §6) |
 | `npm run test:mobile` | Un ordinateur contre un téléphone émulé (écran tactile), toutes les commandes tactiles (voir §6) |
+| `npm run test:trapper` | Classe Piégeur : pose des mines, limite de 5, visibilité, explosion, Détonation, mobile (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -398,7 +432,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**150 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**167 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -458,6 +492,14 @@ Socket.IO à un vrai serveur :
   exactement les touches du clavier (8 directions, jamais deux touches opposées),
   zone morte au centre, course seulement poussé à fond vers l'avant, doigt hors du
   cercle borné au rayon.
+- **Piégeur** (`tests/trapper.test.ts`, 17 tests) : classe permise seulement dans
+  les modes à armes libres ; ni tir, ni visée, ni rechargement, ni grenade ; course
+  sans Maj ; pose au sol, sur un mur, ou sous les pieds si rien n'est visé ; 5 mines
+  au plus (la 6e retire la première) ; délai entre deux poses ; aucune pose pendant
+  le gel ; pas de déclenchement avant l'armement, ni par le piégeur, ni à plus de
+  1,5 m ; explosion après le délai, quasi mortelle au contact, faible à 3 m ;
+  Détonation ; mines envoyées au poseur seulement, ou à un adversaire proche et en
+  vue directe ; mines retirées à la nouvelle manche.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
@@ -562,6 +604,15 @@ téléphone » et image 3D sans déformation après rotation (rapport largeur / 
 suivi, champ élargi à la verticale, normal à l'horizontale) ; enfin cache-cache : le joueur caché sur mobile n'a ni tir ni visée,
 change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `59`.
 
+`npm run test:trapper` vérifie la classe **Piégeur** dans deux navigateurs : carte du
+salon (grisée en course aux armes), aucune arme ni grenade en jeu, course sans Maj,
+pose d'une mine au sol au clic (sans tir) et sur un mur avec G, fantôme de pose,
+5 mines au plus (la 6e retire la première, HUD « 5 / 5 »), mines bien visibles pour
+le piégeur et invisibles pour l'adversaire au loin, puis discrètes à 4,5 m, explosion
+quand l'adversaire marche dessus (fil « Mine », manche gagnée), mines retirées à la
+manche suivante, Détonation (E) à distance ; enfin, sur un téléphone émulé, bouton
+« MINE » à la place du tir. Captures `60` à `65`.
+
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
@@ -572,6 +623,7 @@ npm run test:hunt
 npm run test:cache
 npm run test:multi
 npm run test:mobile
+npm run test:trapper
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -672,6 +724,7 @@ duel-zone/
 │       │   ├── Maps.ts        Construction 3D des arènes selon leur style (géométrie fusionnée, ciel, décors)
 │       │   ├── Effects.ts     Particules, traînées, impacts, explosions
 │       │   ├── Gear.ts        Trousses de soin, grenades, bulle du Blindage
+│       │   ├── Mines.ts       Mines du piégeur (visibles pour lui, discrètes pour les autres), fantôme de pose
 │       │   ├── HuntWalls.ts   Chasse : murets destructibles (maillage reconstruit à chaque trou)
 │       │   ├── HideSeek.ts    Cache-cache : objets des joueurs déguisés, ondes des indices
 │       │   ├── Characters.ts  Personnages cartoon animés
@@ -694,7 +747,7 @@ duel-zone/
 │       ├── networking/        Événements Socket.IO, sessions, boucle de ticks
 │       └── security/          Validation, limitation de débit, origines
 ├── shared/                    Code commun client + serveur
-│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
+│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
 │   ├── types/protocol.ts      Protocole réseau typé
 │   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts)
 │   └── maps/                  Les 4 arènes, terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre

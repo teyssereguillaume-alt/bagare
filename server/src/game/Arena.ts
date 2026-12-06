@@ -16,10 +16,11 @@ import {
 } from '@shared/constants/game';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, STANCE, type HuntPart } from '@shared/constants/hunt';
+import { MINE, NO_WEAPON } from '@shared/constants/trapper';
 import { WEAPONS, effectiveSpread } from '@shared/constants/weapons';
 import { DEFAULT_MODE, ZONE, getMode, startWeapon, type ModeConfig } from '@shared/constants/modes';
 import type { MapDef } from '@shared/maps/types';
-import { proneSamples, rayPlayer, rayProne, type Vec3 } from '@shared/sim/hitbox';
+import { distanceToBody, proneSamples, rayPlayer, rayProne, type Vec3 } from '@shared/sim/hitbox';
 import { createHuntWalls, type HuntHole, type HuntWall } from '@shared/sim/huntWall';
 import { disguisesFor, rayDisguise, type DisguiseDef } from '@shared/sim/disguise';
 import { PhysicsWorld } from '@shared/sim/physicsWorld';
@@ -36,6 +37,7 @@ import {
   type HideSeekStep,
   type HuntStep,
   type InputCmd,
+  type MineSnap,
   type PickupEvent,
   type PingEvent,
   type PlayerSlot,
@@ -137,6 +139,20 @@ interface Grenade {
   flash?: boolean;
 }
 
+/** Mine du piégeur. */
+interface Mine {
+  id: number;
+  owner: PlayerSlot;
+  /** Point de pose (sur la surface) et normale de la surface. */
+  pos: Vec3;
+  normal: Vec3;
+  /** Centre de détection et d'explosion (un peu au-dessus de la surface). */
+  probe: Vec3;
+  /** Horloge de l'arène : fin de l'armement, puis explosion (0 : pas déclenchée). */
+  armedAt: number;
+  blowAt: number;
+}
+
 interface Medkit {
   id: number;
   pos: Vec3;
@@ -149,6 +165,8 @@ interface BlastConfig {
   splashDamage: number;
   directDamage: number;
   selfDamageFactor: number;
+  /** Les dégâts viennent du point d'explosion (mine) et non du tireur. */
+  fromCenter?: boolean;
 }
 
 /** Arme du mode Chasse : le sniper. */
@@ -161,6 +179,7 @@ export class Arena {
   readonly history = new LagHistory();
   private projectiles: Projectile[] = [];
   private grenades: Grenade[] = [];
+  private mines: Mine[] = [];
   private medkits: Medkit[] = [];
   private nextProjectileId = 1;
   private nextMedkitId = 1;
@@ -217,6 +236,7 @@ export class Arena {
     const p = this.players[slot]!;
     if (!p.active) return;
     if (p.abilityT > 0) this.endAbility(p);
+    this.mines = this.mines.filter((m) => m.owner !== slot);
     p.active = false;
     p.sim.alive = false;
     p.sim.frozen = true;
@@ -250,9 +270,10 @@ export class Arena {
   /** Début de match : grenades rendues. */
   resetForMatch(): void {
     for (const p of this.inGame) {
-      p.grenades = this.grenadesAllowed ? GRENADE.max : 0;
+      p.grenades = this.grenadesFor(p) ? GRENADE.max : 0;
       p.grenadeCd = 0;
     }
+    this.mines = [];
     this.hideSeek = null;
     this.hunt = this.mode.hunt ? { walls: createHuntWalls(), holes: [], shooter: 0, step: 'hide', turn: 0 } : null;
   }
@@ -590,7 +611,8 @@ export class Arena {
       s.aiming = false;
       s.sprinting = false;
       s.grounded = false;
-      s.lockedWeapon = startWeapon(this.mode);
+      // Piégeur : aucune arme (ni tir, ni visée), seulement ses mines.
+      s.lockedWeapon = this.isTrapper(p) ? NO_WEAPON : startWeapon(this.mode);
       s.weapon = s.lockedWeapon >= 0 ? s.lockedWeapon : 1;
       s.stance = STANCE.free;
       refillAmmo(s);
@@ -600,11 +622,13 @@ export class Arena {
       p.ghost = null;
       p.radarStep = 0;
       // Une grenade prête au début de chaque manche, puis une toutes les 20 s.
-      p.grenades = this.grenadesAllowed ? GRENADE.max : 0;
+      p.grenades = this.grenadesFor(p) ? GRENADE.max : 0;
       p.grenadeCd = 0;
+      p.mineCd = 0;
     });
     this.projectiles = [];
     this.grenades = [];
+    this.mines = [];
     this.history.clear();
     this.oneHitKill = this.mode.oneHitKill;
     this.placeMedkits();
@@ -779,6 +803,7 @@ export class Arena {
     if (this.damageEnabled) this.clock += dt;
     this.updateProjectiles(dt, nowMs);
     this.updateGrenades(dt);
+    this.updateMines();
     this.updateAbilities(dt);
     this.updateMedkits();
 
@@ -836,7 +861,11 @@ export class Arena {
     const pressed = cmd.k & ~p.prevKeys;
     p.prevKeys = cmd.k;
     if (pressed & KEY.ability) this.tryAbility(p);
-    if (pressed & KEY.grenade) this.throwGrenade(p);
+    // Touche G (ou tir, converti par le client) : le piégeur pose une mine.
+    if (pressed & KEY.grenade) {
+      if (this.isTrapper(p)) this.placeMine(p);
+      else this.throwGrenade(p);
+    }
 
     // Radar sonore des adversaires : bruits de pas.
     if (p.sim.alive && p.sim.grounded && moved > 0 && this.watchers(p).length > 0) {
@@ -857,6 +886,8 @@ export class Arena {
     // Chasse : pas d'atout (le radar ou le camouflage fausseraient le jeu).
     if (this.hunt || !this.canAct(p) || p.abilityT > 0 || p.abilityCd > 0) return;
     const cfg = getClass(p.cls);
+    // Détonation du piégeur : seulement s'il a au moins une mine armée.
+    if (this.isTrapper(p) && !this.detonate(p)) return;
     p.abilityT = cfg.duration;
     if (p.cls === 'stealth') {
       const s = p.sim;
@@ -884,6 +915,7 @@ export class Arena {
       } else if (p.abilityCd > 0) {
         p.abilityCd = Math.max(0, p.abilityCd - dt);
       }
+      if (p.mineCd > 0) p.mineCd = Math.max(0, p.mineCd - dt);
       // Recharge des grenades : une de plus toutes les 20 s (même mort).
       if (p.grenadeCd > 0) {
         p.grenadeCd -= dt;
@@ -1066,9 +1098,117 @@ export class Arena {
     this.launchGrenade(p, false);
   }
 
-  /** Modes avec grenades (ni Chasse ni cache-cache). */
-  private get grenadesAllowed(): boolean {
-    return !this.mode.hunt && !this.mode.hideSeek;
+  /** Grenades : ni en Chasse ni au cache-cache, ni pour le piégeur (il n'a que ses mines). */
+  private grenadesFor(p: ServerPlayer): boolean {
+    return !this.mode.hunt && !this.mode.hideSeek && !this.isTrapper(p);
+  }
+
+  // ------------------------------------------------------------------ Mines (piégeur)
+  /** Le joueur joue-t-il le piégeur (classe permise dans ce mode, voir Room) ? */
+  isTrapper(p: ServerPlayer): boolean {
+    return p.cls === 'trapper' && !this.hunt && !this.hideSeek && !this.mode.hunt && !this.mode.hideSeek;
+  }
+
+  /** Mines posées (tests, diagnostic). */
+  get minesDebug(): readonly { id: number; owner: PlayerSlot; pos: Vec3; normal: Vec3; armed: boolean; triggered: boolean }[] {
+    return this.mines.map((m) => ({ id: m.id, owner: m.owner, pos: m.pos, normal: m.normal, armed: this.clock >= m.armedAt, triggered: m.blowAt > 0 }));
+  }
+
+  /**
+   * Pose d'une mine sur la surface visée (mur, sol, caisse…) à moins de 3 m ;
+   * si rien n'est visé à portée, elle est posée au sol sous les pieds. Au-delà
+   * de 5 mines, la plus ancienne disparaît.
+   */
+  private placeMine(p: ServerPlayer): void {
+    if (!this.canAct(p) || p.mineCd > 0) return;
+    const eye = eyePosition(p.sim);
+    const dir = aimDirection(p.sim.yaw, p.sim.pitch) as Vec3;
+    let hit = this.physics.raycast(eye, dir, MINE.placeRange);
+    if (!hit) {
+      const feet: Vec3 = [p.sim.x, p.sim.y - CENTER_TO_FEET + 0.3, p.sim.z];
+      hit = this.physics.raycast(feet, [0, -1, 0], 1.5);
+    }
+    if (!hit) return;
+    const n = hit.normal;
+    const pos: Vec3 = [mm(hit.point[0] + n[0] * MINE.surfaceOffset), mm(hit.point[1] + n[1] * MINE.surfaceOffset), mm(hit.point[2] + n[2] * MINE.surfaceOffset)];
+    const probe: Vec3 = [hit.point[0] + n[0] * MINE.probeOffset, hit.point[1] + n[1] * MINE.probeOffset, hit.point[2] + n[2] * MINE.probeOffset];
+    this.mines.push({
+      id: this.nextProjectileId++,
+      owner: p.slot,
+      pos,
+      normal: [mm(n[0]), mm(n[1]), mm(n[2])],
+      probe,
+      armedAt: this.clock + MINE.armTime * this.timeScale,
+      blowAt: 0,
+    });
+    const mine = this.mines.filter((m) => m.owner === p.slot);
+    if (mine.length > MINE.max) {
+      const oldest = mine[0]!;
+      this.mines = this.mines.filter((m) => m !== oldest);
+    }
+    p.mineCd = MINE.placeCooldown;
+  }
+
+  /** Atout « Détonation » : toutes les mines armées du piégeur explosent. Renvoie faux s'il n'en a aucune. */
+  private detonate(p: ServerPlayer): boolean {
+    const mine = this.mines.filter((m) => m.owner === p.slot && this.clock >= m.armedAt);
+    if (mine.length === 0) return false;
+    for (const m of mine) if (m.blowAt === 0) m.blowAt = this.clock;
+    return true;
+  }
+
+  /** Déclenchement (adversaire à portée, en vue directe) puis explosion après un court délai. */
+  private updateMines(): void {
+    if (this.mines.length === 0 || !this.damageEnabled) return;
+    const blown: Mine[] = [];
+    for (const m of this.mines) {
+      if (m.blowAt > 0) {
+        if (this.clock >= m.blowAt) blown.push(m);
+        continue;
+      }
+      if (this.clock < m.armedAt) continue;
+      for (const pl of this.inGame) {
+        if (pl.slot === m.owner || !pl.sim.alive) continue;
+        const ppos = this.pos(pl.slot);
+        if (distanceToBody(m.probe, ppos) > MINE.triggerRadius) continue;
+        const chest: Vec3 = [ppos[0], ppos[1] + 0.2, ppos[2]];
+        const feet: Vec3 = [ppos[0], ppos[1] - CENTER_TO_FEET + 0.3, ppos[2]];
+        if (!this.physics.lineOfSight(m.probe, chest) && !this.physics.lineOfSight(m.probe, feet)) continue;
+        m.blowAt = this.clock + MINE.fuse * this.timeScale;
+        break;
+      }
+    }
+    if (blown.length === 0) return;
+    this.mines = this.mines.filter((m) => !blown.includes(m));
+    for (const m of blown) {
+      this.blast(m.owner, m.id, MINE.weaponId, m.probe, { splashRadius: MINE.splashRadius, splashDamage: MINE.splashDamage, directDamage: 0, selfDamageFactor: 0, fromCenter: true }, null);
+    }
+  }
+
+  /** Mines envoyées à un joueur : toutes les siennes ; celles des autres seulement de près et en vue directe. */
+  private mineSnap(forSlot: PlayerSlot | null): MineSnap[] | undefined {
+    if (this.mines.length === 0 || forSlot === null) return undefined;
+    const viewer = this.players[forSlot]!;
+    const eye = eyePosition(viewer.sim);
+    const out: MineSnap[] = [];
+    for (const m of this.mines) {
+      if (m.owner !== forSlot) {
+        const d = Math.hypot(m.probe[0] - eye[0], m.probe[1] - eye[1], m.probe[2] - eye[2]);
+        if (d > MINE.foeSightRange || !this.physics.lineOfSight(eye, m.probe)) continue;
+      }
+      out.push({
+        i: m.id,
+        o: m.owner,
+        x: m.pos[0],
+        y: m.pos[1],
+        z: m.pos[2],
+        nx: m.normal[0],
+        ny: m.normal[1],
+        nz: m.normal[2],
+        s: m.blowAt > 0 ? 2 : this.clock >= m.armedAt ? 1 : 0,
+      });
+    }
+    return out.length > 0 ? out : undefined;
   }
 
   private launchGrenade(p: ServerPlayer, flash: boolean): void {
@@ -1164,8 +1304,9 @@ export class Arena {
       let dmg = e.damage;
       if (direct === pl.slot) dmg += cfg.directDamage;
       if (pl.slot === owner) dmg = Math.round(dmg * cfg.selfDamageFactor);
-      // Souffle de l'explosion (permet les « sauts propulsés »).
-      if (e.damage > 0 || direct === pl.slot) {
+      // Souffle de l'explosion (permet les « sauts propulsés ») ; le piégeur n'est pas soufflé par ses mines.
+      const immune = pl.slot === owner && cfg.selfDamageFactor === 0;
+      if (!immune && (e.damage > 0 || direct === pl.slot)) {
         const kx = ppos[0] - center[0];
         const ky = ppos[1] - CENTER_TO_FEET * 0.5 - center[1];
         const kz = ppos[2] - center[2];
@@ -1183,7 +1324,7 @@ export class Arena {
           damage: dmg,
           headshot: false,
           weapon,
-          from: pl.slot === owner ? center : shooterEye,
+          from: pl.slot === owner || cfg.fromCenter ? center : shooterEye,
           at: [ppos[0], ppos[1] + 0.3, ppos[2]],
         });
       }
@@ -1215,6 +1356,8 @@ export class Arena {
   snapshot(forSlot: PlayerSlot | null, nowMs: number): Snapshot {
     const players: PlayerSnap[] = this.inGame.map((p) => {
       const s = p.sim;
+      // Piégeur : pas d'arme en main (NO_WEAPON).
+      const w = s.lockedWeapon === NO_WEAPON ? NO_WEAPON : s.weapon;
       let f = 0;
       if (s.alive) f |= SNAP_FLAG.alive;
       if (s.grounded) f |= SNAP_FLAG.grounded;
@@ -1230,12 +1373,12 @@ export class Arena {
       const hs = this.hideSeek;
       if (hs && s.stance === STANCE.prop) {
         if (forSlot === hs.seeker && hs.step === 'hide') {
-          return { i: p.slot, x: 0, y: s.y, z: 0, yaw: 0, pitch: 0, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+          return { i: p.slot, x: 0, y: s.y, z: 0, yaw: 0, pitch: 0, hp: p.hp, w, f: f | SNAP_FLAG.hidden, v: 0 };
         }
         // Chercheur aveuglé par la flashbang : il ne reçoit pas où vont les joueurs cachés.
         if (forSlot === hs.seeker && this.seekerBlind(nowMs)) {
           const g = hs.blindSeen[p.slot] ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
-          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w, f: f | SNAP_FLAG.hidden, v: 0 };
         }
       }
       // Chasse : la proie cachée derrière le muret n'est pas transmise au chasseur.
@@ -1244,13 +1387,13 @@ export class Arena {
           p.huntSeen = { x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch };
         } else {
           const g = p.huntSeen ?? { x: 0, y: s.y, z: 0, yaw: 0, pitch: 0 };
-          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f | SNAP_FLAG.hidden, v: 0 };
+          return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w, f: f | SNAP_FLAG.hidden, v: 0 };
         }
       }
       // Camouflage : l'adversaire ne reçoit PAS la vraie position (pas de triche possible).
       if (hidden && forSlot !== null && forSlot !== p.slot) {
         const g = p.ghost!;
-        return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w: s.weapon, f: f & ~(SNAP_FLAG.sprinting | SNAP_FLAG.aiming), v: 0 };
+        return { i: p.slot, x: g.x, y: g.y, z: g.z, yaw: g.yaw, pitch: g.pitch, hp: p.hp, w, f: f & ~(SNAP_FLAG.sprinting | SNAP_FLAG.aiming), v: 0 };
       }
       return {
         i: p.slot,
@@ -1260,7 +1403,7 @@ export class Arena {
         yaw: s.yaw,
         pitch: s.pitch,
         hp: p.hp,
-        w: s.weapon,
+        w,
         f,
         v: Math.hypot(s.vx, s.vz),
         // Le déguisement est nécessaire pour dessiner le joueur caché.
@@ -1290,6 +1433,7 @@ export class Arena {
       hp: me ? me.hp : 0,
       gear: me ? { c: classIndex(me.cls), a: Math.max(0, me.abilityT), cd: me.abilityCd, g: me.grenades, gc: Math.max(0, me.grenadeCd) } : null,
       mk: this.medkits.filter((m) => m.respawnAt === 0).map((m) => [m.id, m.pos[0], m.pos[1], m.pos[2]]),
+      ...(this.mines.length > 0 ? { mn: this.mineSnap(forSlot) } : {}),
       zone: this.zoneSnap(),
       ra: 0,
       hunt: this.huntSnap(),

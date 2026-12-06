@@ -17,6 +17,8 @@ import { h } from './dom';
 /** Boutons utiles à l'instant (selon le mode, le rôle, l'état du joueur). */
 export interface TouchButtons {
   fire: boolean;
+  /** Bouton de tir détourné (piégeur : « MINE ») ; absent : « TIR ». */
+  fireLabel?: { icon: string; label: string };
   aim: boolean;
   reload: boolean;
   jump: boolean;
@@ -40,6 +42,8 @@ export class TouchControls {
   private readonly abilityLabel: HTMLSpanElement;
   private readonly grenadeIcon: HTMLSpanElement;
   private readonly grenadeCount: HTMLSpanElement;
+  private fireIcon!: HTMLSpanElement;
+  private fireLabel!: HTMLSpanElement;
   private enabled = false;
   private stickId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
@@ -67,7 +71,7 @@ export class TouchControls {
     this.grenadeIcon = h('span', { class: 't-ico' }, '💣');
     this.grenadeCount = h('span', { class: 't-count' }, '');
     this.buttons = {
-      fire: btn('fire', h('span', { class: 't-ico' }, '🎯'), h('span', { class: 't-lbl' }, 'TIR')),
+      fire: btn('fire', (this.fireIcon = h('span', { class: 't-ico' }, '🎯')), (this.fireLabel = h('span', { class: 't-lbl' }, 'TIR'))),
       aim: btn('aim', h('span', { class: 't-ico' }, '🔍'), h('span', { class: 't-lbl' }, 'VISER')),
       jump: btn('jump', h('span', { class: 't-ico' }, '⤒'), h('span', { class: 't-lbl' }, 'SAUT')),
       reload: btn('reload', h('span', { class: 't-ico' }, '↻')),
@@ -161,6 +165,9 @@ export class TouchControls {
     if (key === this.layoutKey) return;
     this.layoutKey = key;
     this.buttons.fire.classList.toggle('off', !b.fire);
+    this.fireIcon.textContent = b.fireLabel?.icon ?? '🎯';
+    this.fireLabel.textContent = b.fireLabel?.label ?? 'TIR';
+    this.buttons.fire.classList.toggle('mine', !!b.fireLabel);
     this.buttons.aim.classList.toggle('off', !b.aim);
     this.buttons.reload.classList.toggle('off', !b.reload);
     this.buttons.jump.classList.toggle('off', !b.jump);

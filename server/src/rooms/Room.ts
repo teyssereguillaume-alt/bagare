@@ -4,7 +4,7 @@
  * simulation est déléguée à Arena.
  */
 import { COUNTDOWN_S, MAX_PLAYERS, MIN_PLAYERS, RECONNECT_GRACE_S, RESUME_DELAY_S, ROUND_END_S } from '@shared/constants/game';
-import { DEFAULT_CLASS, getClass, isClassId, type ClassId } from '@shared/constants/classes';
+import { DEFAULT_CLASS, effectiveClass, getClass, isClassId, type ClassId } from '@shared/constants/classes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES } from '@shared/constants/hunt';
 import { DEFAULT_MODE, ZONE, getMode, gunGameWeapon, isModeId, type ModeConfig, type ModeId } from '@shared/constants/modes';
@@ -418,8 +418,9 @@ export class Room {
     this.arena.mode = mode;
     this.arena.timeScale = this.timeScale;
     this.arena.setActive(this.participants);
+    // Classe jouée : celle choisie, sauf si le mode ne la permet pas (piégeur sans arme).
+    for (const slot of this.participants) this.arena.players[slot]!.cls = effectiveClass(mode, this.members[slot]?.cls ?? DEFAULT_CLASS);
     this.arena.resetForMatch();
-    for (const slot of this.participants) this.arena.players[slot]!.cls = this.members[slot]?.cls ?? DEFAULT_CLASS;
     this.prepareZones();
     const pick = (r: number) => this.participants[Math.min(this.participants.length - 1, Math.floor(r * this.participants.length))]!;
     if (mode.hunt) this.huntFirst = pick(this.huntRandom());

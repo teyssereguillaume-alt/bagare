@@ -2,8 +2,9 @@
  * Classes de personnage : chacune possède un atout (touche E) à durée limitée,
  * déclenché et chronométré par le serveur (autorité).
  */
+import type { ModeConfig } from './modes';
 
-export type ClassId = 'stealth' | 'support' | 'action';
+export type ClassId = 'stealth' | 'support' | 'action' | 'trapper';
 
 export interface ClassConfig {
   id: ClassId;
@@ -48,6 +49,16 @@ export const CLASSES: readonly ClassConfig[] = [
     cooldown: 25,
     color: '#ff6b35',
   },
+  {
+    id: 'trapper',
+    name: 'Piégeur',
+    ability: 'Détonation',
+    description:
+      'Aucune arme : pose des mines (5 au plus, la 6e remplace la plus ancienne) au sol ou sur les murs, et court en permanence. Atout : fait exploser toutes ses mines.',
+    duration: 0.2,
+    cooldown: 20,
+    color: '#e0a800',
+  },
 ];
 
 export const DEFAULT_CLASS: ClassId = 'action';
@@ -68,4 +79,19 @@ export function getClass(id: ClassId): ClassConfig {
 
 export function classIndex(id: ClassId): number {
   return Math.max(0, CLASSES.findIndex((c) => c.id === id));
+}
+
+/**
+ * Le piégeur n'a pas d'arme : il n'a sa place que dans les modes où chacun
+ * choisit ses armes (pas en course aux armes, duel de snipers, Chasse ni
+ * cache-cache).
+ */
+export function classAllowed(mode: ModeConfig, id: ClassId): boolean {
+  if (id !== 'trapper') return true;
+  return !mode.hunt && !mode.hideSeek && mode.lockedWeapon < 0 && mode.weaponOrder.length === 0;
+}
+
+/** Classe jouée dans ce mode (classe par défaut si celle choisie n'y est pas permise). */
+export function effectiveClass(mode: ModeConfig, id: ClassId): ClassId {
+  return classAllowed(mode, id) ? id : DEFAULT_CLASS;
 }

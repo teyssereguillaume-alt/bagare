@@ -24,6 +24,7 @@
     "test:cache": "tsx --tsconfig tests/tsconfig.json scripts/e2e-hideseek.ts",
     "test:multi": "tsx --tsconfig tests/tsconfig.json scripts/e2e-multi.ts",
     "test:mobile": "tsx --tsconfig tests/tsconfig.json scripts/e2e-mobile.ts",
+    "test:trapper": "tsx --tsconfig tests/tsconfig.json scripts/e2e-trapper.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

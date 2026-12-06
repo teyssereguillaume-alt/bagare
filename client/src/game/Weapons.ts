@@ -151,6 +151,8 @@ export class WeaponViewModel {
   private sway = new THREE.Vector2();
   private current = -1;
   private readonly tmp = new THREE.Vector3();
+  /** Piégeur : mine tenue en main (pas d'arme). */
+  private readonly heldMine: THREE.Group;
 
   constructor(armColor: number) {
     this.camera = new THREE.PerspectiveCamera(65, 1, 0.01, 10);
@@ -174,6 +176,9 @@ export class WeaponViewModel {
     addOutline(glove, 0.01);
     this.arm.add(sleeve, glove);
     this.pivot.add(this.arm);
+    this.heldMine = buildHeldMine();
+    this.heldMine.visible = false;
+    this.pivot.add(this.heldMine);
     // Éclair de bouche
     this.flash = new THREE.Mesh(
       new THREE.PlaneGeometry(0.35, 0.35),
@@ -197,6 +202,12 @@ export class WeaponViewModel {
     if (i === this.current) return;
     this.current = i;
     this.models.forEach((m, idx) => (m.group.visible = idx === i));
+  }
+
+  /** Piégeur : petit geste de pose. */
+  placeMine(): void {
+    this.kickT = 1;
+    this.kickAmount = 1.2;
   }
 
   fire(weapon: number): void {
@@ -226,6 +237,11 @@ export class WeaponViewModel {
     this.pivot.visible = s.visible;
     if (!s.visible) return;
     this.setWeapon(s.weapon);
+    this.heldMine.visible = s.weapon < 0;
+    if (s.weapon < 0) {
+      this.updateHeldMine(dt, s);
+      return;
+    }
     const w = WEAPONS[s.weapon]!;
     const model = this.models[s.weapon]!;
 
@@ -292,8 +308,49 @@ export class WeaponViewModel {
     if (this.flash.visible) this.flash.position.copy(model.muzzle.position).add(this.tmp.set(0, 0, -0.08));
   }
 
+  /** Piégeur : la mine dans la main, qui suit la course ; poussée vers l'avant à la pose. */
+  private updateHeldMine(dt: number, s: ViewModelState): void {
+    this.aimBlend += (0 - this.aimBlend) * Math.min(1, dt * 14);
+    const moving = s.grounded ? Math.min(1, s.speed / 6) : 0;
+    this.bobPhase += dt * (s.sprinting ? 13 : 9) * (moving > 0.05 ? 1 : 0);
+    const bobAmp = moving * (s.sprinting ? 0.035 : 0.02);
+    this.sway.x += (-s.lookDx * 0.0006 - this.sway.x) * Math.min(1, dt * 10);
+    this.sway.y += (s.lookDy * 0.0006 - this.sway.y) * Math.min(1, dt * 10);
+    this.sway.clampScalar(-0.04, 0.04);
+    this.kickT = Math.max(0, this.kickT - dt * 5);
+    const push = Math.sin(this.kickT * Math.PI) * 0.14;
+    this.pivot.position.set(
+      0.22 + Math.cos(this.bobPhase) * bobAmp + this.sway.x,
+      -0.22 + Math.abs(Math.sin(this.bobPhase)) * bobAmp + this.sway.y - push * 0.4,
+      -0.42 - push,
+    );
+    this.pivot.rotation.set(0.5 + push * 2, this.sway.x * 2, s.sprinting ? 0.25 : 0);
+    this.arm.visible = true;
+    this.arm.position.set(0, -0.02, 0.05);
+    this.flash.visible = false;
+  }
+
   /** Mise à l'échelle du champ de vision de l'arme pendant la visée. */
   get aimAmount(): number {
     return this.aimBlend;
   }
+}
+
+/** Mine tenue par le piégeur (vue à la première personne). */
+function buildHeldMine(): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.04, 20), toon(0xffc21a));
+  addOutline(body, 0.006);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.025, 16), toon(0x1d1b3a));
+  top.position.y = 0.03;
+  for (let i = 0; i < 4; i++) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.042, 0.205), toon(0x1d1b3a));
+    stripe.rotation.y = (i * Math.PI) / 4;
+    g.add(stripe);
+  }
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), new THREE.MeshBasicMaterial({ color: 0x39ff6a }));
+  led.position.y = 0.05;
+  g.add(body, top, led);
+  g.position.set(0, -0.03, 0.02);
+  return g;
 }
