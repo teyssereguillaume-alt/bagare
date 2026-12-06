@@ -165,26 +165,26 @@ try {
   Object.assign(pb.sim, { x: target.pos[0], y: CENTER_TO_FEET, z: target.pos[2] + MINE.foeSightRange + 4, vx: 0, vy: 0, vz: 0 });
   await look(A, -0.35, Math.PI);
   await sleep(800);
-  const aSees = (await info(A)).mines as { own: boolean; outline: boolean; ring: boolean; state: number }[];
+  const aSees = (await info(A)).mines as { own: boolean; outline: boolean; ring: boolean; state: number; beacon: boolean }[];
   const bFar = (await info(B)).mines as unknown[];
   await A.p.screenshot({ path: `${SHOTS}/62-piegeur-ses-mines.png` });
   check(
-    'Alice voit toutes ses mines, bien visibles (contour, cercle de déclenchement une fois armées)',
-    aSees.length === 5 && aSees.every((m) => m.own && m.outline) && aSees.some((m) => m.ring && m.state === 1),
+    'Alice voit toutes ses mines, très visibles (contour, repère lumineux vu à travers les murs, cercle de déclenchement une fois armées)',
+    aSees.length === 5 && aSees.every((m) => m.own && m.outline && m.beacon) && aSees.some((m) => m.ring && m.state === 1),
     `${aSees.length} mines`,
   );
   check('Bob, loin, ne reçoit aucune mine', bFar.length === 0);
   Object.assign(pb.sim, { x: target.pos[0], y: CENTER_TO_FEET, z: target.pos[2] + 4.5, vx: 0, vy: 0, vz: 0 });
   await look(B, -0.45, 0);
   const bNear = await until(async () => {
-    const l = (await info(B)).mines as { own: boolean; outline: boolean; scale: number; redDot: boolean }[];
+    const l = (await info(B)).mines as { own: boolean; outline: boolean; scale: number; redDot: boolean; faint: boolean; beacon: boolean }[];
     return l.length > 0 ? l : null;
   }, 3000);
   await sleep(400);
   await B.p.screenshot({ path: `${SHOTS}/63-piegeur-mine-discrete.png` });
   check(
-    'Bob, à 4,5 m et en vue directe : la mine apparaît, discrète (petite, terne, sans contour) avec un petit point rouge lumineux',
-    !!bNear && bNear.every((m) => !m.own && !m.outline && m.scale < 1 && m.redDot),
+    'Bob, à 4,5 m et en vue directe : la mine apparaît, peu visible (petite, terne, sans contour ni repère, minuscule point rouge pâle)',
+    !!bNear && bNear.every((m) => !m.own && !m.outline && !m.beacon && m.scale < 1 && m.redDot && m.faint),
     bNear ? `${bNear.length} mine(s)` : 'aucune',
   );
 

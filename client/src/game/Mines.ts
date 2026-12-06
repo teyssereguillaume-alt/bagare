@@ -1,9 +1,10 @@
 /**
  * Mines du piégeur, dessinées d'après le serveur (instantanés).
- * - Mines du joueur local : bien visibles (couleurs vives, contour, voyant,
- *   cercle de déclenchement quand elles sont armées).
- * - Mines des autres : discrètes (petites, ternes, sans contour), signalées
- *   par un petit point rouge lumineux permanent. Le serveur ne les envoie d'ailleurs que de près et en vue
+ * - Mines du joueur local : très visibles (couleurs vives, contour, voyant
+ *   avec halo, cercle de déclenchement une fois armées, et repère lumineux
+ *   au-dessus, visible de loin et à travers les murs).
+ * - Mines des autres : peu visibles (petites, ternes, sans contour), avec
+ *   seulement un minuscule point rouge faiblement lumineux. Le serveur ne les envoie d'ailleurs que de près et en vue
  *   directe.
  * Une mine déclenchée clignote en rouge (bips) juste avant d'exploser.
  */
@@ -16,8 +17,10 @@ interface MineVisual {
   group: THREE.Group;
   led: THREE.Mesh;
   ledMat: THREE.MeshBasicMaterial;
-  /** Halo lumineux autour du voyant (mines des autres : petit point rouge lumineux). */
-  halo: THREE.Sprite | null;
+  /** Halo autour du voyant : vif pour le poseur, à peine visible pour les autres. */
+  halo: THREE.Sprite;
+  /** Poseur seulement : repère lumineux au-dessus de la mine, vu à travers les murs. */
+  beacon: THREE.Sprite | null;
   ring: THREE.Mesh | null;
   own: boolean;
   state: MineSnap['s'];
@@ -25,6 +28,10 @@ interface MineVisual {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+/** Taille du repère du poseur (fraction de la hauteur de l'écran, taille fixe). */
+const BEACON_SIZE = 0.07;
+/** Halo du point rouge vu par les autres : petit. */
+const FOE_HALO_SIZE = 0.07;
 
 export class MineVisuals {
   readonly group = new THREE.Group();
@@ -108,20 +115,25 @@ export class MineVisuals {
         v.led.visible = Math.sin(ph * 40) > 0;
         v.led.scale.setScalar(v.own ? 1.6 : 2.2);
       } else if (v.own) {
-        // Mes mines : orange pendant l'armement, puis verte (clignotement lent).
+        // Mes mines : orange pendant l'armement (clignotement rapide), puis verte, toujours allumée.
         v.ledMat.color.setHex(v.state === 0 ? 0xffa000 : 0x39ff6a);
-        v.led.visible = v.state === 0 ? Math.sin(ph * 14) > 0 : Math.sin(ph * 3) > -0.6;
-        if (v.ring) (v.ring.material as THREE.MeshBasicMaterial).opacity = 0.16 + Math.sin(ph * 3) * 0.06;
+        v.led.visible = v.state === 0 ? Math.sin(ph * 14) > -0.3 : true;
+        v.led.scale.setScalar(1);
+        if (v.ring) (v.ring.material as THREE.MeshBasicMaterial).opacity = 0.3 + Math.sin(ph * 3) * 0.08;
       } else {
-        // Mines des autres : petit point rouge lumineux, toujours allumé, qui pulse doucement.
-        v.ledMat.color.setHex(0xff2a2a);
+        // Mines des autres : minuscule point rouge, faiblement lumineux.
+        v.ledMat.color.setHex(0xb01818);
         v.led.visible = true;
         v.led.scale.setScalar(1);
       }
-      if (v.halo) {
-        v.halo.visible = v.led.visible;
-        const k = v.state === 2 ? 1 : 0.8 + Math.sin(ph * 4) * 0.15;
-        (v.halo.material as THREE.SpriteMaterial).opacity = k;
+      const haloMat = v.halo.material as THREE.SpriteMaterial;
+      v.halo.visible = v.led.visible;
+      haloMat.color.copy(v.ledMat.color);
+      haloMat.opacity = v.state === 2 ? 1 : v.own ? 0.85 + Math.sin(ph * 3) * 0.15 : 0.3 + Math.sin(ph * 2) * 0.08;
+      if (v.beacon) {
+        const bm = v.beacon.material as THREE.SpriteMaterial;
+        bm.color.setHex(v.state === 2 ? 0xff2020 : v.state === 0 ? 0xffa000 : 0x39ff6a);
+        v.beacon.scale.setScalar(BEACON_SIZE * (v.state === 2 ? 1.4 : 1 + Math.sin(ph * 3) * 0.08));
       }
     }
   }
@@ -131,7 +143,17 @@ export class MineVisuals {
   }
 
   /** Diagnostic des tests : mines affichées (propres / autres) et leur aspect. */
-  debug(): { id: number; own: boolean; state: number; scale: number; outline: boolean; ring: boolean; redDot: boolean }[] {
+  debug(): {
+    id: number;
+    own: boolean;
+    state: number;
+    scale: number;
+    outline: boolean;
+    ring: boolean;
+    redDot: boolean;
+    faint: boolean;
+    beacon: boolean;
+  }[] {
     return [...this.mines.entries()].map(([id, v]) => ({
       id,
       own: v.own,
@@ -139,8 +161,12 @@ export class MineVisuals {
       scale: v.group.scale.x,
       outline: v.group.getObjectByName('outline') !== undefined,
       ring: !!v.ring?.visible,
-      // Point rouge lumineux allumé (voyant rouge + halo).
-      redDot: v.led.visible && v.ledMat.color.r > 0.9 && v.ledMat.color.g < 0.3 && !!v.halo?.visible,
+      // Point rouge allumé (voyant rouge + halo).
+      redDot: v.led.visible && isRed(v.ledMat.color) && v.halo.visible,
+      // Peu visible : voyant minuscule, halo petit et pâle.
+      faint: v.halo.scale.x <= FOE_HALO_SIZE && (v.halo.material as THREE.SpriteMaterial).opacity < 0.5,
+      // Repère au-dessus de la mine, dessiné par-dessus le décor (vu à travers les murs).
+      beacon: !!v.beacon?.visible && (v.beacon.material as THREE.SpriteMaterial).depthTest === false,
     }));
   }
 
@@ -170,20 +196,44 @@ function build(own: boolean): MineVisual {
     }
     addOutline(body, 0.02).name = 'outline';
   }
-  // Voyant : vif pour le poseur ; pour les autres, petit point rouge lumineux (seul signe bien visible).
-  const ledMat = new THREE.MeshBasicMaterial({ color: own ? 0xffa000 : 0xff2a2a, toneMapped: false });
-  const led = new THREE.Mesh(new THREE.SphereGeometry(own ? 0.03 : 0.026, 10, 8), ledMat);
+  // Voyant : vif pour le poseur ; pour les autres, minuscule point rouge terne.
+  const ledMat = new THREE.MeshBasicMaterial({ color: own ? 0xffa000 : 0xb01818, toneMapped: !own });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(own ? 0.035 : 0.012, 10, 8), ledMat);
   led.position.y = 0.12;
   group.add(led);
-  let halo: THREE.Sprite | null = null;
-  if (!own) {
-    halo = new THREE.Sprite(
-      // Mélange normal (pas additif) : le halo reste bien rouge même sur un sol clair.
-      new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff1010, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color: ledMat.color,
+      transparent: true,
+      opacity: own ? 0.9 : 0.3,
+      depthWrite: false,
+      // Poseur : halo additif bien lumineux ; autres : halo normal, petit et pâle.
+      blending: own ? THREE.AdditiveBlending : THREE.NormalBlending,
+      toneMapped: false,
+    }),
+  );
+  halo.scale.setScalar(own ? 0.5 : FOE_HALO_SIZE);
+  halo.position.y = 0.12;
+  group.add(halo);
+  let beacon: THREE.Sprite | null = null;
+  if (own) {
+    // Repère de taille fixe à l'écran, dessiné par-dessus tout : le piégeur sait toujours où sont ses mines.
+    beacon = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: beaconTexture(),
+        color: 0xffa000,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        sizeAttenuation: false,
+        toneMapped: false,
+      }),
     );
-    halo.scale.setScalar(0.3);
-    halo.position.y = 0.12;
-    group.add(halo);
+    beacon.scale.setScalar(BEACON_SIZE);
+    beacon.position.y = 0.4;
+    beacon.renderOrder = 999;
+    group.add(beacon);
   }
   let ring: THREE.Mesh | null = null;
   if (own) {
@@ -198,7 +248,43 @@ function build(own: boolean): MineVisual {
     group.add(ring);
   }
   if (!own) group.scale.setScalar(0.8);
-  return { group, led, ledMat, halo, ring, own, state: 0, phase: 0 };
+  return { group, led, ledMat, halo, beacon, ring, own, state: 0, phase: 0 };
+}
+
+const hsl = { h: 0, s: 0, l: 0 };
+/** Teinte rouge saturée (quelle que soit la luminosité). */
+function isRed(c: THREE.Color): boolean {
+  c.getHSL(hsl);
+  return (hsl.h < 0.03 || hsl.h > 0.97) && hsl.s > 0.6 && hsl.l > 0.05;
+}
+
+let beaconTex: THREE.CanvasTexture | null = null;
+/** Repère des mines du poseur : losange blanc cerclé de sombre, avec un point au centre. */
+function beaconTexture(): THREE.CanvasTexture {
+  if (beaconTex) return beaconTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const diamond = (r: number) => {
+    g.beginPath();
+    g.moveTo(32, 32 - r);
+    g.lineTo(32 + r, 32);
+    g.lineTo(32, 32 + r);
+    g.lineTo(32 - r, 32);
+    g.closePath();
+  };
+  diamond(28);
+  g.fillStyle = 'rgba(20,18,40,0.85)';
+  g.fill();
+  diamond(22);
+  g.fillStyle = '#ffffff';
+  g.fill();
+  g.beginPath();
+  g.arc(32, 32, 7, 0, Math.PI * 2);
+  g.fillStyle = 'rgba(20,18,40,0.9)';
+  g.fill();
+  beaconTex = new THREE.CanvasTexture(c);
+  return beaconTex;
 }
 
 let glowTex: THREE.CanvasTexture | null = null;
