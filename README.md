@@ -233,12 +233,12 @@ permanence** (il court dès qu'il avance, sans Maj ; il ne peut ni tirer ni vise
   60 à 1,4 m, une quinzaine à 3 m). Marcher dessus est mortel ou presque ; la frôler en
   courant blesse. Le piégeur n'est ni blessé ni soufflé par ses mines. Au fil des
   éliminations : « Mine ».
-- **Peu visibles pour les autres, très visibles pour le piégeur** : il voit toutes
+- **Invisibles pour les autres (sauf un petit point rouge), très visibles pour le piégeur** : il voit toutes
   ses mines, jaunes et noires avec contour, voyant lumineux à halo (orange pendant
   l'armement, puis vert), cercle de déclenchement au sol, et un **repère en losange
   au-dessus de chacune, visible de loin et à travers les murs**. Les autres joueurs
-  ne voient qu'une petite galette terne, sans contour, avec un **minuscule point
-  rouge pâle**, et seulement **à moins de 9 m et en vue directe** : le serveur n'envoie pas les autres
+  **ne voient pas la mine**, seulement un **petit point rouge léger** posé sur le sol
+  ou le mur, et seulement **à moins de 9 m et en vue directe** : le serveur n'envoie pas les autres
   mines, un client modifié ne peut donc pas les révéler.
 - Les mines restent après la mort du piégeur et disparaissent à la manche suivante
   (ou s'il quitte la partie).
@@ -609,7 +609,7 @@ change d'objet (🔄) et lance sa flashbang (✨). Captures `50` à `59`.
 salon (grisée en course aux armes), aucune arme ni grenade en jeu, course sans Maj,
 pose d'une mine au sol au clic (sans tir) et sur un mur avec G, fantôme de pose,
 5 mines au plus (la 6e retire la première, HUD « 5 / 5 »), mines bien visibles pour
-le piégeur et invisibles pour l'adversaire au loin, puis discrètes à 4,5 m, explosion
+le piégeur et invisibles pour l'adversaire au loin, puis réduites à un petit point rouge à 4,5 m, explosion
 quand l'adversaire marche dessus (fil « Mine », manche gagnée), mines retirées à la
 manche suivante, Détonation (E) à distance ; enfin, sur un téléphone émulé, bouton
 « MINE » à la place du tir. Captures `60` à `65`.
@@ -725,7 +725,7 @@ duel-zone/
 │       │   ├── Maps.ts        Construction 3D des arènes selon leur style (géométrie fusionnée, ciel, décors)
 │       │   ├── Effects.ts     Particules, traînées, impacts, explosions
 │       │   ├── Gear.ts        Trousses de soin, grenades, bulle du Blindage
-│       │   ├── Mines.ts       Mines du piégeur (visibles pour lui, discrètes pour les autres), fantôme de pose
+│       │   ├── Mines.ts       Mines du piégeur (visibles pour lui, un petit point rouge pour les autres), fantôme de pose
 │       │   ├── HuntWalls.ts   Chasse : murets destructibles (maillage reconstruit à chaque trou)
 │       │   ├── HideSeek.ts    Cache-cache : objets des joueurs déguisés, ondes des indices
 │       │   ├── Characters.ts  Personnages cartoon animés
