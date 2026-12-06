@@ -225,14 +225,16 @@ permanence** (il court dès qu'il avance, sans Maj ; il ne peut ni tirer ni vise
   Un fantôme jaune montre où elle ira. Une pose toutes les 0,8 s.
 - **5 mines à la fois** : à la 6e, la première posée disparaît. Le HUD affiche
   « MINES POSÉES 3 / 5 » à la place des munitions.
-- **Armement** : 1,5 s après la pose (pas de mine jetée sous les pieds d'un adversaire).
-- **Déclenchement** : un adversaire à **1,5 m** ou moins, en vue directe de la mine
-  (pas à travers un mur). Le piégeur ne déclenche pas ses propres mines.
+- **Armement** : 1,5 s après la pose (pas de mine jetée sous les pieds d'un adversaire,
+  et le temps pour le piégeur de s'éloigner).
+- **Déclenchement** : **n'importe quel joueur** à **1,5 m** ou moins, en vue directe de la
+  mine (pas à travers un mur) — **le piégeur aussi** : une fois armées, ses propres
+  mines se déclenchent s'il passe trop près.
 - **Explosion** 0,25 s après le déclenchement (bips d'alerte), dans un rayon de
   **3,5 m** : jusqu'à 100 dégâts au contact, en décroissant avec la distance (environ
   60 à 1,4 m, une quinzaine à 3 m). Marcher dessus est mortel ou presque ; la frôler en
-  courant blesse. Le piégeur n'est ni blessé ni soufflé par ses mines. Au fil des
-  éliminations : « Mine ».
+  courant blesse. Le piégeur est blessé et soufflé par ses mines comme les autres
+  (y compris par sa Détonation s'il est trop près). Au fil des éliminations : « Mine ».
 - **Invisibles pour les autres (sauf un petit point rouge), très visibles pour le piégeur** : il voit toutes
   ses mines, jaunes et noires avec contour, voyant lumineux à halo (orange pendant
   l'armement, puis vert), cercle de déclenchement au sol, et un **repère en losange
@@ -446,7 +448,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**177 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**178 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -506,12 +508,13 @@ Socket.IO à un vrai serveur :
   exactement les touches du clavier (8 directions, jamais deux touches opposées),
   zone morte au centre, course seulement poussé à fond vers l'avant, doigt hors du
   cercle borné au rayon.
-- **Piégeur** (`tests/trapper.test.ts`, 17 tests) : classe permise seulement dans
+- **Piégeur** (`tests/trapper.test.ts`, 18 tests) : classe permise seulement dans
   les modes à armes libres ; ni tir, ni visée, ni rechargement, ni grenade ; course
   sans Maj ; pose au sol, sur un mur, ou sous les pieds si rien n'est visé ; 5 mines
   au plus (la 6e retire la première) ; délai entre deux poses ; aucune pose pendant
-  le gel ; pas de déclenchement avant l'armement, ni par le piégeur, ni à plus de
-  1,5 m ; explosion après le délai, quasi mortelle au contact, faible à 3 m ;
+  le gel ; pas de déclenchement avant l'armement ni à plus de 1,5 m ; le piégeur
+  déclenche aussi ses propres mines armées (sous ses pieds ou en passant près) et en
+  subit les dégâts ; explosion après le délai, quasi mortelle au contact, faible à 3 m ;
   Détonation ; mines envoyées au poseur seulement, ou à un adversaire proche et en
   vue directe ; mines retirées à la nouvelle manche.
 - **Mode Explosif** (`tests/explosive.test.ts`, 10 tests) : piégeur imposé à tous
@@ -630,7 +633,8 @@ pose d'une mine au sol au clic (sans tir) et sur un mur avec G, fantôme de pose
 5 mines au plus (la 6e retire la première, HUD « 5 / 5 »), mines bien visibles pour
 le piégeur et invisibles pour l'adversaire au loin, puis réduites à un petit point rouge à 4,5 m, explosion
 quand l'adversaire marche dessus (fil « Mine », manche gagnée), mines retirées à la
-manche suivante, Détonation (E) à distance ; enfin, sur un téléphone émulé, bouton
+manche suivante, Détonation (E) à distance, mine armée qui blesse le piégeur
+lui-même quand il marche dessus ; enfin, sur un téléphone émulé, bouton
 « MINE » à la place du tir. Captures `60` à `65`.
 
 `npm run test:explosive` joue le mode **Explosif** entre un ordinateur et un téléphone

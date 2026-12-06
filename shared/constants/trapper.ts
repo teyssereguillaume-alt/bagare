@@ -21,6 +21,11 @@ export const MINE = {
   /** Rayon des dégâts (m) et dégâts maximaux (au contact, décroissance linéaire). */
   splashRadius: 3.5,
   splashDamage: 100,
+  /**
+   * Part des dégâts subis par le poseur : ses mines le blessent comme n'importe
+   * qui (il les déclenche aussi en passant trop près, une fois armées).
+   */
+  selfDamageFactor: 1,
   /** Les adversaires ne voient une mine (discrète) qu'en vue directe, à moins de … m. */
   foeSightRange: 9,
   /** Décalage le long de la normale de la surface (m). */

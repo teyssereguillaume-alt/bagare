@@ -256,11 +256,11 @@ export class Lobby {
           : `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}`;
     }
     if (mode.explosive) {
-      this.gearNote.textContent = `Mode Explosif : tout le monde joue le piégeur, sans arme. ${keyLabel.mineExplosive()} pose une mine (sans limite, au sol ou sur un mur) ; ${keyLabel.grenade()} lance une grenade, à volonté (${fr(EXPLOSIVE.grenadeDelay)} s entre deux lancers). Les mines s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m et disparaissent à chaque manche. Atout ${keyLabel.ability()} : Détonation de toutes tes mines.`;
+      this.gearNote.textContent = `Mode Explosif : tout le monde joue le piégeur, sans arme. ${keyLabel.mineExplosive()} pose une mine (sans limite, au sol ou sur un mur) ; ${keyLabel.grenade()} lance une grenade, à volonté (${fr(EXPLOSIVE.grenadeDelay)} s entre deux lancers). Les mines s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m (toi compris) et disparaissent à chaque manche. Atout ${keyLabel.ability()} : Détonation de toutes tes mines.`;
     } else if (myCls === 'trapper' && !classAllowed(mode, 'trapper') && !mode.hunt && !mode.hideSeek) {
       this.gearNote.textContent = `Le piégeur n’a pas d’arme : dans ce mode (arme imposée), tu joueras la classe ${getClass(effectiveClass(mode, 'trapper')).name}. ${this.gearNote.textContent}`;
     } else if (myCls === 'trapper' && classAllowed(mode, 'trapper')) {
-      this.gearNote.textContent = `Piégeur : pas d’arme ni de grenade. ${keyLabel.mine()} pose une mine (au sol ou sur un mur, 3 m devant toi au plus), 5 à la fois. Elles s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m et blessent jusqu’à ${fr(MINE.splashRadius)} m. Des trousses de soin apparaissent à des endroits aléatoires.`;
+      this.gearNote.textContent = `Piégeur : pas d’arme ni de grenade. ${keyLabel.mine()} pose une mine (au sol ou sur un mur, 3 m devant toi au plus), 5 à la fois. Elles s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m (toi compris : elles te blessent aussi) et blessent jusqu’à ${fr(MINE.splashRadius)} m. Des trousses de soin apparaissent à des endroits aléatoires.`;
     }
     // Deux joueurs : face-à-face avec « VS » ; au-delà : grille de toutes les places.
     if (count <= 2) {

@@ -141,13 +141,14 @@ describe('piégeur : pose des mines', () => {
 
   it('5 mines au plus : la 6e fait disparaître la première posée', () => {
     const { arena, a, place } = setup();
+    // Mines espacées de 2,5 m : le piégeur ne repasse pas sur une mine armée (il la déclencherait).
     for (let i = 0; i < 5; i++) {
-      a.sim.x = 2 + i;
+      a.sim.x = -4 + i * 2.5;
       place(Math.PI, -1.5);
     }
     const first = arena.minesDebug.map((m) => m.id);
     expect(first).toHaveLength(MINE.max);
-    a.sim.x = 8;
+    a.sim.x = 8.5;
     place(Math.PI, -1.5);
     const after = arena.minesDebug.map((m) => m.id);
     expect(after).toHaveLength(MINE.max);
@@ -199,14 +200,32 @@ describe('piégeur : déclenchement et dégâts', () => {
     expect(arena.minesDebug[0]!.triggered).toBe(false);
   });
 
-  it('le piégeur ne déclenche pas ses propres mines', () => {
+  it('le piégeur déclenche aussi ses propres mines (une fois armées) et en subit les dégâts', () => {
+    const { arena, a, run, place, log } = setup();
+    a.sim.z = 6;
+    // Mine posée sous ses pieds : rien pendant l'armement…
+    place(Math.PI, -1.5);
+    run(MINE.armTime - MINE.placeCooldown - 0.2);
+    expect(arena.minesDebug[0]!.triggered).toBe(false);
+    expect(a.hp).toBe(MAX_HEALTH);
+    // … puis, armée, elle se déclenche sous lui et le blesse gravement.
+    run(0.5);
+    run(MINE.fuse + 0.1);
+    expect(log.explosions).toHaveLength(1);
+    expect(log.damage.some((d) => d.info.victim === 0 && d.info.attacker === null)).toBe(true);
+    expect(a.hp).toBeLessThan(MAX_HEALTH / 2);
+  });
+
+  it('en passant près d’une de ses mines armées, le piégeur la déclenche', () => {
     const { arena, a, run, place, log } = setup();
     a.sim.z = 6;
     place(Math.PI, -1.5);
-    run(MINE.armTime + 0.5);
-    expect(arena.minesDebug[0]!.triggered).toBe(false);
+    a.sim.z = 12;
+    run(MINE.armTime);
     expect(log.explosions).toHaveLength(0);
-    expect(a.hp).toBe(MAX_HEALTH);
+    a.sim.z = 6.8;
+    run(SIM_DT * 2);
+    expect(arena.minesDebug[0]!.triggered).toBe(true);
   });
 
   it('un adversaire à plus de 1,5 m ne la déclenche pas', () => {
@@ -262,6 +281,8 @@ describe('piégeur : déclenchement et dégâts', () => {
       t.a.sim.x = 2 + i * 2;
       t.place(Math.PI, -1.5);
     }
+    // Il s'éloigne avant l'armement (sinon il déclencherait lui-même ses mines).
+    t.a.sim.z = 14;
     t.run(MINE.armTime);
     t.run(SIM_DT, KEY.ability);
     t.run(SIM_DT * 3);
@@ -269,7 +290,7 @@ describe('piégeur : déclenchement et dégâts', () => {
     expect(t.arena.minesDebug).toHaveLength(0);
     t.run(0.3);
     expect(t.a.abilityCd).toBeGreaterThan(15);
-    // Le piégeur, sur ses propres mines, n'a rien.
+    // Le piégeur, loin de ses mines, n'a rien.
     expect(t.a.hp).toBe(MAX_HEALTH);
   });
 });

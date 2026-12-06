@@ -54,7 +54,7 @@ export const CLASSES: readonly ClassConfig[] = [
     name: 'Piégeur',
     ability: 'Détonation',
     description:
-      'Aucune arme : pose des mines (5 au plus, la 6e remplace la plus ancienne) au sol ou sur les murs, et court en permanence. Atout : fait exploser toutes ses mines.',
+      'Aucune arme : pose des mines (5 au plus, la 6e remplace la plus ancienne) au sol ou sur les murs, et court en permanence. Attention : ses mines le blessent aussi. Atout : fait exploser toutes ses mines.',
     duration: 0.2,
     cooldown: 20,
     color: '#e0a800',

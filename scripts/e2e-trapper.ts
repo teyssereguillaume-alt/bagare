@@ -3,7 +3,8 @@
 // pas d'arme (le clic pose une mine, aucun tir), course permanente, pose au sol
 // et sur un mur, 5 mines au plus (la 6e remplace la plus ancienne), mines bien
 // visibles pour Alice et discrètes pour Bob (de près seulement), explosion quand
-// Bob marche dessus (fil des éliminations « Mine »), et le piégeur grisé dans
+// Bob marche dessus (fil des éliminations « Mine »), mine d'Alice qui la blesse
+// quand elle marche dessus, et le piégeur grisé dans
 // les modes à arme imposée. Les joueurs sont placés côté serveur.
 // Prérequis : npm run build, puis Playwright (voir README, section Tests).
 // Lancement : npm run test:trapper
@@ -158,10 +159,10 @@ try {
   );
 
   // ------------------------------------------------------------ Visibilité
-  await sleep(MINE.armTime * 1000);
   const target = arena.minesDebug.find((m: any) => m.normal[1] > 0.9 && m.pos[2] > 0)!;
-  // Alice recule pour voir ses mines ; Bob est loin.
+  // Alice s'éloigne avant l'armement (ses mines la blessent aussi) et recule pour les voir ; Bob est loin.
   Object.assign(pa.sim, { x: target.pos[0], y: CENTER_TO_FEET, z: target.pos[2] - 6, vx: 0, vy: 0, vz: 0 });
+  await sleep(MINE.armTime * 1000);
   Object.assign(pb.sim, { x: target.pos[0], y: CENTER_TO_FEET, z: target.pos[2] + MINE.foeSightRange + 4, vx: 0, vy: 0, vz: 0 });
   await look(A, -0.35, Math.PI);
   await sleep(800);
@@ -213,6 +214,20 @@ try {
   const det = await until(() => (arena.minesDebug.length === 0 ? true : null), 2000);
   await sleep(300);
   check('Atout (E) « Détonation » : la mine explose à distance et blesse Bob à côté', !!det && pb.hp < hpB, `PV ${hpB} → ${pb.hp}`);
+
+  // ------------------------------------------------------------ Ses propres mines
+  // Alice pose une mine, s'éloigne pendant l'armement, puis revient marcher dessus.
+  await sleep(MINE.placeCooldown * 1000);
+  Object.assign(pb.sim, { x: -8, y: CENTER_TO_FEET, z: 14, vx: 0, vy: 0, vz: 0 });
+  await placeAt(5, -6, -1.3, Math.PI);
+  const own = arena.minesDebug[0]!;
+  Object.assign(pa.sim, { x: 5, y: CENTER_TO_FEET, z: -12, vx: 0, vy: 0, vz: 0 });
+  await sleep(MINE.armTime * 1000 + 200);
+  const hpA = pa.hp;
+  const stillThere = arena.minesDebug.length === 1;
+  Object.assign(pa.sim, { x: own.pos[0], y: CENTER_TO_FEET, z: own.pos[2] - 0.5, vx: 0, vy: 0, vz: 0 });
+  const selfBoom = await until(() => (arena.minesDebug.length === 0 && (pa.hp < hpA || !pa.sim.alive) ? true : null), 3000);
+  check('Alice marche sur sa propre mine armée : elle la déclenche et en est blessée', stillThere && !!selfBoom, `PV ${hpA} → ${pa.sim.alive ? pa.hp : 0}`);
 
   // ------------------------------------------------------------ Piégeur sur téléphone
   // Nouvelle salle : Alice (ordinateur) contre Chloé, piégeuse sur un téléphone.

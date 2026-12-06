@@ -1183,7 +1183,8 @@ export class Arena {
       }
       if (this.clock < m.armedAt) continue;
       for (const pl of this.inGame) {
-        if (pl.slot === m.owner || !pl.sim.alive) continue;
+        // Tout joueur vivant la déclenche, son poseur compris (une fois armée).
+        if (!pl.sim.alive) continue;
         const ppos = this.pos(pl.slot);
         if (distanceToBody(m.probe, ppos) > MINE.triggerRadius) continue;
         const chest: Vec3 = [ppos[0], ppos[1] + 0.2, ppos[2]];
@@ -1196,7 +1197,7 @@ export class Arena {
     if (blown.length === 0) return;
     this.mines = this.mines.filter((m) => !blown.includes(m));
     for (const m of blown) {
-      this.blast(m.owner, m.id, MINE.weaponId, m.probe, { splashRadius: MINE.splashRadius, splashDamage: MINE.splashDamage, directDamage: 0, selfDamageFactor: 0, fromCenter: true }, null);
+      this.blast(m.owner, m.id, MINE.weaponId, m.probe, { splashRadius: MINE.splashRadius, splashDamage: MINE.splashDamage, directDamage: 0, selfDamageFactor: MINE.selfDamageFactor, fromCenter: true }, null);
     }
   }
 
@@ -1319,7 +1320,7 @@ export class Arena {
       let dmg = e.damage;
       if (direct === pl.slot) dmg += cfg.directDamage;
       if (pl.slot === owner) dmg = Math.round(dmg * cfg.selfDamageFactor);
-      // Souffle de l'explosion (permet les « sauts propulsés ») ; le piégeur n'est pas soufflé par ses mines.
+      // Souffle de l'explosion (permet les « sauts propulsés ») ; rien pour qui est immunisé contre sa propre explosion.
       const immune = pl.slot === owner && cfg.selfDamageFactor === 0;
       if (!immune && (e.damage > 0 || direct === pl.slot)) {
         const kx = ppos[0] - center[0];
