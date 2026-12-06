@@ -35,8 +35,10 @@ export const KEY = {
   grenade: 512,
   /** Atout de la classe (touche E). */
   ability: 1024,
+  /** Piégeur : pose d'une mine (clic ou bouton MINE, converti par le client). */
+  mine: 2048,
 } as const;
-export const KEY_MASK = 2047;
+export const KEY_MASK = 4095;
 
 /** Commande d'entrée produite à chaque pas de simulation (60 Hz). */
 export interface InputCmd {

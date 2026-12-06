@@ -178,8 +178,10 @@ try {
   const movedA = Math.hypot(a1.pos[0] - a0.pos[0], a1.pos[2] - a0.pos[2]);
   const seenByB = b1.other && b0.other ? Math.hypot(b1.other[0] - b0.other[0], b1.other[2] - b0.other[2]) : 0;
   const syncErr = b1.other ? Math.hypot(b1.other[0] - a1.pos[0], b1.other[2] - a1.pos[2]) : 99;
-  check('Le joueur A se déplace (prédiction locale)', movedA > 3, `${movedA.toFixed(2)} m`);
-  check("Le déplacement de A est visible chez B", seenByB > 3, `${seenByB.toFixed(2)} m`);
+  // Plus de 1 m : l'apparition étant tirée au sort, A peut buter sur un décor pendant
+  // sa course de 1,2 s (de 1,4 à 10 m selon le point de départ) ; immobile, il ne bouge pas du tout.
+  check('Le joueur A se déplace (prédiction locale)', movedA > 1, `${movedA.toFixed(2)} m`);
+  check("Le déplacement de A est visible chez B", seenByB > 1, `${seenByB.toFixed(2)} m`);
   check('Positions synchronisées (écart < 0,5 m)', syncErr < 0.5, `${syncErr.toFixed(3)} m`);
 
   // ---- Saut et changement d'arme

@@ -72,7 +72,9 @@ describe('piégeur : classe et armes', () => {
       expect(classAllowed(getMode(id), 'trapper')).toBe(false);
       expect(effectiveClass(getMode(id), 'trapper')).toBe('action');
     }
-    for (const m of MODES) expect(effectiveClass(m, 'support')).toBe('support');
+    // Mode Explosif : l'inverse, le piégeur est imposé à tous.
+    for (const m of MODES) expect(effectiveClass(m, 'support')).toBe(m.explosive ? 'trapper' : 'support');
+    expect(classAllowed(getMode('explosive'), 'trapper')).toBe(true);
   });
 
   it('aucune arme : ni tir, ni visée, ni rechargement, ni grenade', () => {

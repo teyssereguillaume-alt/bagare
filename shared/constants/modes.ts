@@ -1,12 +1,13 @@
 import { HIDESEEK } from './hideseek';
 import { HUNT } from './hunt';
+import { EXPLOSIVE } from './trapper';
 
 /**
  * Modes de jeu. Le mode est choisi dans le salon ; le serveur applique ses
  * règles (manches ou réapparitions, score, arme imposée, zone…).
  */
 
-export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek';
+export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek' | 'explosive';
 
 export interface ModeConfig {
   id: ModeId;
@@ -50,6 +51,11 @@ export interface ModeConfig {
   hunt: boolean;
   /** Cache-cache : un chercheur, les autres déguisés en objets (constants/hideseek.ts). */
   hideSeek: boolean;
+  /**
+   * Explosif : tous piégeurs (classe imposée), mines sans limite, grenades à
+   * volonté (constants/trapper.ts, EXPLOSIVE).
+   */
+  explosive: boolean;
   /** Nombre maximal de joueurs dans ce mode (la Chasse se joue à deux). */
   maxPlayers: number;
 }
@@ -79,6 +85,7 @@ const BASE = {
   zone: false,
   hunt: false,
   hideSeek: false,
+  explosive: false,
 };
 
 export const MODES: readonly ModeConfig[] = [
@@ -171,6 +178,18 @@ export const MODES: readonly ModeConfig[] = [
     duration: HIDESEEK.seekTime,
     medkits: false,
     hideSeek: true,
+  },
+  {
+    ...BASE,
+    id: 'explosive',
+    name: 'Explosif',
+    description: `Tout le monde est piégeur : pas d’arme, mines sans limite et grenades à volonté (${EXPLOSIVE.grenadeDelay} s entre deux lancers). Une vie par manche, premier à 5 manches.`,
+    kind: 'rounds',
+    target: 5,
+    scoreUnit: 'manches',
+    duration: 90,
+    overtime: 30,
+    explosive: true,
   },
 ];
 

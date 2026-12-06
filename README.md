@@ -138,7 +138,7 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Changer d'arme | 1 à 5, ou molette |
 | Atout de classe | E |
 | Lancer la grenade | G |
-| Piégeur : poser une mine | Clic gauche ou G |
+| Piégeur : poser une mine | Clic gauche ou G (mode Explosif : clic gauche seulement, G lance une grenade) |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -280,6 +280,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 🎯 **Duel de snipers** | Longue-vue pour tous, toute touche est fatale, pas de trousses | 5 manches gagnées | Manches de 60 s |
 | 🦌 **Chasse** (2 joueurs) | Tour par tour : un chasseur debout au sniper, une proie à quatre pattes derrière un muret | 100 points | Tours de 3 s + 15 s (40 tours au plus) |
 | 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
+| 💥 **Explosif** | Tout le monde est piégeur : pas d'arme, mines sans limite et grenades à volonté | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
   éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
@@ -352,6 +353,17 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
     autres : la victoire se décide quand tout le monde a cherché, sauf si le meneur
     ne peut plus être rattrapé dans les manches restantes du tour. Au plus 10
     manches (arrondi à un tour complet) : meilleur score, sinon match nul.
+- **Explosif** : la classe **Piégeur est imposée à tous** (les autres cartes de classe
+  sont grisées dans le salon). Personne n'a d'arme :
+  - **clic gauche** (bouton **MINE** sur téléphone) : pose une mine, **sans limite de
+    nombre** (aucune ne disparaît), toujours 0,8 s entre deux poses ; mêmes règles que
+    pour le piégeur (armement 1,5 s, déclenchement à 1,5 m, dégâts jusqu'à 3,5 m) ;
+  - **G** (bouton 💣) : lance une grenade, **à volonté** (« ×∞ » dans le HUD), avec
+    **1 s** au moins entre deux lancers pour éviter le mitraillage ;
+  - **E** : Détonation de toutes ses mines armées.
+
+  Une vie par manche, comme le duel classique ; toutes les mines disparaissent à
+  chaque nouvelle manche. Trousses de soin présentes.
 
 ### Règles
 
@@ -404,6 +416,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:multi` | Partie à 4 puis cache-cache à 3, dans quatre vrais navigateurs (voir §6) |
 | `npm run test:mobile` | Un ordinateur contre un téléphone émulé (écran tactile), toutes les commandes tactiles (voir §6) |
 | `npm run test:trapper` | Classe Piégeur : pose des mines, limite de 5, visibilité, explosion, Détonation, mobile (voir §6) |
+| `npm run test:explosive` | Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté, ordinateur contre téléphone (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -433,7 +446,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**167 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**177 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -501,6 +514,12 @@ Socket.IO à un vrai serveur :
   1,5 m ; explosion après le délai, quasi mortelle au contact, faible à 3 m ;
   Détonation ; mines envoyées au poseur seulement, ou à un adversaire proche et en
   vue directe ; mines retirées à la nouvelle manche.
+- **Mode Explosif** (`tests/explosive.test.ts`, 10 tests) : piégeur imposé à tous
+  (quelle que soit la classe choisie) ; plus de 5 mines à la fois au clic, sans
+  qu'aucune disparaisse, délai de pose gardé ; G lance une grenade (sans poser de
+  mine), à volonté mais une par seconde au plus ; hors de ce mode, le piégeur n'a
+  toujours pas de grenade ; mines retirées à la manche suivante ; charge mesurée avec
+  750 mines (5 joueurs × 150) : calcul et instantanés en moins de 8 ms.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
@@ -614,6 +633,14 @@ quand l'adversaire marche dessus (fil « Mine », manche gagnée), mines retiré
 manche suivante, Détonation (E) à distance ; enfin, sur un téléphone émulé, bouton
 « MINE » à la place du tir. Captures `60` à `65`.
 
+`npm run test:explosive` joue le mode **Explosif** entre un ordinateur et un téléphone
+émulé : mode choisi et synchronisé, autres classes grisées, les deux joueurs
+piégeurs (même celui qui avait gardé une autre classe), HUD « MINES POSÉES 0 / ∞ » et
+grenades « ×∞ », 7 mines posées au clic et toutes gardées, grenade à la touche G
+(sans mine), une seule par seconde, 6 lancers d'affilée ; sur le téléphone, bouton
+MINE et bouton grenade ; une grenade blesse l'adversaire ; mines retirées à la manche
+suivante. Captures `70` à `73`.
+
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
@@ -625,6 +652,7 @@ npm run test:cache
 npm run test:multi
 npm run test:mobile
 npm run test:trapper
+npm run test:explosive
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -916,6 +944,12 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   pour tenir dans 2 m de large et 4,6 m de haut. L'équilibre (20 s, 3 min, 4 PV par
   tir raté, onde toutes les 20 s, flashbang de 4 s toutes les 15 s) n'a été testé
   que par des robots.
+- Mode Explosif : les mines n'ont pas de limite de nombre ; chaque joueur reçoit à
+  chaque instantané toutes ses mines (et celles des autres proches). Au pire mesuré
+  (5 joueurs qui posent sans arrêt pendant toute une manche, 750 mines), cela fait
+  environ 15 Ko par instantané pour un joueur, 20 fois par seconde : supportable en
+  Wi-Fi, lourd sur un réseau mobile faible. En partie normale, on en pose bien moins.
+  L'équilibre (grenade toutes les secondes) n'a été testé que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

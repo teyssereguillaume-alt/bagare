@@ -8,7 +8,7 @@ import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES, STANCE, eyeHeightFor } from '@shared/constants/hunt';
 import { CENTER_TO_FEET, EYE_HEIGHT, GRENADE, MAX_INPUTS_PER_PACKET, SIM_DT } from '@shared/constants/game';
-import { MINE, NO_WEAPON } from '@shared/constants/trapper';
+import { EXPLOSIVE, MINE, NO_WEAPON } from '@shared/constants/trapper';
 
 const MAX_CATCHUP_STEPS = 15;
 /** Délai maximal entre une touche prédite et sa confirmation par le serveur. */
@@ -145,6 +145,8 @@ export class Game {
   private readonly mineVis = new MineVisuals();
   /** Nombre de mines posées par le joueur local (dernier instantané). */
   private myMines = 0;
+  /** Mode Explosif : heure (horloge du jeu) du dernier lancer de grenade local. */
+  private lastGrenadeThrow = -Infinity;
   /** Bouton de pose maintenu (une mine par appui) et heure de la dernière pose (son). */
   private mineKeyHeld = false;
   private lastMinePlace = -10;
@@ -1250,7 +1252,8 @@ export class Game {
     const wk = this.input.consumeWeaponKey();
     const locked = this.local.state.lockedWeapon;
     if (wk !== null && controllable && locked === NO_WEAPON) {
-      this.hud.showNotice(`Le piégeur n’a pas d’arme : ${keyLabel.mine().toLowerCase()} pour poser une mine`, false, 1600);
+      const how = this.explosive ? keyLabel.mineExplosive() : keyLabel.mine();
+      this.hud.showNotice(`Le piégeur n’a pas d’arme : ${how.toLowerCase()} pour poser une mine`, false, 1600);
     } else if (wk !== null && controllable) {
       if (locked >= 0 && wk !== locked) this.hud.showNotice('Arme imposée par le mode de jeu', false, 1200);
       else this.desiredWeapon = wk;
@@ -1278,11 +1281,14 @@ export class Game {
         if (pressed & ~this.specKeys) this.specNext = true;
         this.specKeys = pressed;
       } else this.specKeys = 0;
-      // Piégeur : pas d'arme ; le tir (clic, bouton TIR) pose une mine, comme la touche G.
+      // Piégeur : pas d'arme ; le tir (clic, bouton MINE) pose une mine, comme la touche G,
+      // sauf en mode Explosif où G lance une grenade.
       if (s.alive && this.isTrapper) {
-        if (k & KEY.fire) k |= KEY.grenade;
+        const explosive = this.explosive;
+        if (k & KEY.fire || (!explosive && k & KEY.grenade)) k |= KEY.mine;
+        if (!explosive) k &= ~KEY.grenade;
         k &= ~(KEY.fire | KEY.aim | KEY.reload);
-        const down = (k & KEY.grenade) !== 0;
+        const down = (k & KEY.mine) !== 0;
         if (down && !this.mineKeyHeld) this.onLocalMineKey();
         this.mineKeyHeld = down;
       }
@@ -1297,7 +1303,7 @@ export class Game {
       else if (k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
       if (res.reloadStarted && !wasReloading) this.audio.reload(WEAPONS[st.weapon]!.id);
       if (st.weapon !== prevWeapon) this.audio.switchWeapon();
-      if (k & KEY.grenade && !this.isTrapper) this.onLocalGrenadeKey();
+      if (k & KEY.grenade && (!this.isTrapper || this.explosive)) this.onLocalGrenadeKey();
       if (res.jumped) this.audio.jump();
       if (res.landed) {
         this.audio.land();
@@ -1438,7 +1444,7 @@ export class Game {
       ping: this.net.rtt,
       locked: this.input.locked,
       gear: this.hudGear(),
-      mines: this.isTrapper ? { placed: this.myMines, max: MINE.max } : null,
+      mines: this.isTrapper ? { placed: this.myMines, max: this.explosive ? Infinity : MINE.max } : null,
       touch: this.input.touch ? this.touchButtons(alive, matchEnded) : null,
     });
   }
@@ -1481,7 +1487,8 @@ export class Game {
         reload: false,
         jump: playing || (!matchEnded && this.spectating !== null),
         ability,
-        grenade: null,
+        // Mode Explosif : grenades à volonté.
+        grenade: this.explosive ? grenade : null,
       };
     }
     return {
@@ -1508,7 +1515,7 @@ export class Game {
         if (grenadeCd <= 0) grenadeCd = GRENADE.cooldown;
       }
     }
-    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd };
+    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd, unlimited: this.explosive };
   }
 
   /** Surface visée à moins de 3 m, sinon le sol sous les pieds : là où le serveur posera la mine. */
@@ -1525,6 +1532,11 @@ export class Game {
     this.mineVis.setPreview(new THREE.Vector3(...hit.point).addScaledVector(n, MINE.surfaceOffset), n);
   }
 
+  /** Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté. */
+  private get explosive(): boolean {
+    return !!this.room && getMode(this.room.mode).explosive;
+  }
+
   /** Le joueur local joue le piégeur (aucune arme, imposé par le serveur). */
   private get isTrapper(): boolean {
     return this.local.state.lockedWeapon === NO_WEAPON;
@@ -1539,7 +1551,7 @@ export class Game {
     this.lastMinePlace = this.time;
     this.viewModel.placeMine();
     this.audio.minePlace();
-    if (this.myMines >= MINE.max) this.hud.showNotice(`${MINE.max} mines au plus : la plus ancienne disparaît`, false, 1400);
+    if (!this.explosive && this.myMines >= MINE.max) this.hud.showNotice(`${MINE.max} mines au plus : la plus ancienne disparaît`, false, 1400);
   }
 
   /** Touche G : retour immédiat (son, compteur) si le serveur va accepter le lancer. */
@@ -1557,6 +1569,13 @@ export class Game {
     }
     const g = this.myGear;
     if (!g || !st.alive || st.frozen || (phase !== 'playing' && phase !== 'sudden')) return;
+    if (this.explosive) {
+      // Grenades à volonté : seulement le court délai entre deux lancers.
+      if (g.gc > 0 || this.time - this.lastGrenadeThrow < EXPLOSIVE.grenadeDelay) return;
+      this.lastGrenadeThrow = this.time;
+      this.audio.grenadeThrow(null);
+      return;
+    }
     const left = this.grenadeOptimistic ? this.grenadeOptimistic[0] : g.g;
     if (left <= 0) {
       const cd = this.hudGear()?.grenadeCd ?? g.gc;
@@ -1978,6 +1997,7 @@ export class Game {
       medkits: this.gear.medkitCount,
       grenadesInFlight: this.gear.grenadeCount,
       trapper: this.isTrapper,
+      explosive: this.explosive,
       myMines: this.myMines,
       mines: this.mineVis.debug(),
       minePreview: this.mineVis.previewVisible,

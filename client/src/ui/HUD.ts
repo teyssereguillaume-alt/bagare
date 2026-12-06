@@ -43,6 +43,8 @@ export interface HudGear {
   grenades: number;
   /** Temps avant la prochaine grenade (s ; 0 : réserve pleine). */
   grenadeCd: number;
+  /** Mode Explosif : grenades à volonté (piégeur compris). */
+  unlimited?: boolean;
 }
 
 interface ScoreBoxEls {
@@ -354,7 +356,7 @@ export class HUD {
     if (f.mines) {
       this.mag.textContent = String(f.mines.placed);
       this.mag.classList.remove('low');
-      this.res.textContent = `/ ${f.mines.max}`;
+      this.res.textContent = Number.isFinite(f.mines.max) ? `/ ${f.mines.max}` : '/ ∞';
       this.wname.textContent = 'MINES POSÉES';
     } else {
       this.mag.textContent = String(mag);
@@ -388,8 +390,8 @@ export class HUD {
 
   private updateGear(g: HudGear | null, alive: boolean): void {
     this.ability.classList.toggle('hidden', !g);
-    // Le piégeur n'a pas de grenade.
-    this.grenade.classList.toggle('hidden', !g || g.cls === 'trapper');
+    // Le piégeur n'a pas de grenade (sauf en mode Explosif).
+    this.grenade.classList.toggle('hidden', !g || (g.cls === 'trapper' && !g.unlimited));
     if (!g) {
       this.gearKey = '';
       return;
@@ -564,7 +566,8 @@ export class HUD {
   }
 }
 
-/** Grenades en réserve (« ×1 »), ou temps avant la prochaine (« 12 s »). */
-export function grenadeLabel(g: { grenades: number; grenadeCd: number }): string {
+/** Grenades en réserve (« ×1 »), ou temps avant la prochaine (« 12 s ») ; « ×∞ » en mode Explosif. */
+export function grenadeLabel(g: { grenades: number; grenadeCd: number; unlimited?: boolean }): string {
+  if (g.unlimited) return '×∞';
   return g.grenades > 0 || g.grenadeCd <= 0 ? `×${g.grenades}` : `${Math.ceil(g.grenadeCd)} s`;
 }

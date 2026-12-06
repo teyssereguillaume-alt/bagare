@@ -32,5 +32,14 @@ export const MINE = {
   name: 'Mine',
 } as const;
 
+/**
+ * Mode Explosif : tout le monde joue le piégeur, mines sans limite et grenades
+ * à volonté (un court délai entre deux lancers évite le mitraillage).
+ */
+export const EXPLOSIVE = {
+  /** Délai minimal entre deux grenades (s). */
+  grenadeDelay: 1,
+} as const;
+
 /** Valeur de `SimState.lockedWeapon` du piégeur : aucune arme (ni tir, ni visée, ni rechargement). */
 export const NO_WEAPON = -2;

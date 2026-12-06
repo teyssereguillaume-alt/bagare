@@ -16,7 +16,7 @@ import {
 } from '@shared/constants/game';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, STANCE, type HuntPart } from '@shared/constants/hunt';
-import { MINE, NO_WEAPON } from '@shared/constants/trapper';
+import { EXPLOSIVE, MINE, NO_WEAPON } from '@shared/constants/trapper';
 import { WEAPONS, effectiveSpread } from '@shared/constants/weapons';
 import { DEFAULT_MODE, ZONE, getMode, startWeapon, type ModeConfig } from '@shared/constants/modes';
 import type { MapDef } from '@shared/maps/types';
@@ -861,9 +861,11 @@ export class Arena {
     const pressed = cmd.k & ~p.prevKeys;
     p.prevKeys = cmd.k;
     if (pressed & KEY.ability) this.tryAbility(p);
-    // Touche G (ou tir, converti par le client) : le piégeur pose une mine.
+    // Piégeur : le tir (converti par le client en KEY.mine) pose une mine, la touche G aussi,
+    // sauf en mode Explosif où G lance une grenade.
+    if (pressed & KEY.mine && this.isTrapper(p)) this.placeMine(p);
     if (pressed & KEY.grenade) {
-      if (this.isTrapper(p)) this.placeMine(p);
+      if (this.isTrapper(p) && !this.mode.explosive) this.placeMine(p);
       else this.throwGrenade(p);
     }
 
@@ -1092,15 +1094,28 @@ export class Arena {
       this.tryFlash(p);
       return;
     }
-    if (this.hunt || !this.canAct(p) || p.grenades <= 0) return;
+    if (this.hunt || !this.canAct(p)) return;
+    if (this.mode.explosive) {
+      // Mode Explosif : grenades à volonté, un court délai entre deux lancers.
+      if (p.grenadeCd > 0) return;
+      p.grenadeCd = EXPLOSIVE.grenadeDelay;
+      this.launchGrenade(p, false);
+      return;
+    }
+    if (p.grenades <= 0) return;
     p.grenades--;
     if (p.grenadeCd <= 0) p.grenadeCd = GRENADE.cooldown;
     this.launchGrenade(p, false);
   }
 
-  /** Grenades : ni en Chasse ni au cache-cache, ni pour le piégeur (il n'a que ses mines). */
+  /** Grenades : ni en Chasse ni au cache-cache, ni pour le piégeur (sauf en mode Explosif). */
   private grenadesFor(p: ServerPlayer): boolean {
-    return !this.mode.hunt && !this.mode.hideSeek && !this.isTrapper(p);
+    return !this.mode.hunt && !this.mode.hideSeek && (!this.isTrapper(p) || this.mode.explosive);
+  }
+
+  /** Mines posées en même temps au plus par joueur (sans limite en mode Explosif). */
+  get mineCap(): number {
+    return this.mode.explosive ? Infinity : MINE.max;
   }
 
   // ------------------------------------------------------------------ Mines (piégeur)
@@ -1117,7 +1132,7 @@ export class Arena {
   /**
    * Pose d'une mine sur la surface visée (mur, sol, caisse…) à moins de 3 m ;
    * si rien n'est visé à portée, elle est posée au sol sous les pieds. Au-delà
-   * de 5 mines, la plus ancienne disparaît.
+   * de 5 mines, la plus ancienne disparaît (pas de limite en mode Explosif).
    */
   private placeMine(p: ServerPlayer): void {
     if (!this.canAct(p) || p.mineCd > 0) return;
@@ -1142,7 +1157,7 @@ export class Arena {
       blowAt: 0,
     });
     const mine = this.mines.filter((m) => m.owner === p.slot);
-    if (mine.length > MINE.max) {
+    if (mine.length > this.mineCap) {
       const oldest = mine[0]!;
       this.mines = this.mines.filter((m) => m !== oldest);
     }

@@ -87,11 +87,14 @@ export function classIndex(id: ClassId): number {
  * cache-cache).
  */
 export function classAllowed(mode: ModeConfig, id: ClassId): boolean {
+  // Mode Explosif : piégeur imposé à tous.
+  if (mode.explosive) return id === 'trapper';
   if (id !== 'trapper') return true;
   return !mode.hunt && !mode.hideSeek && mode.lockedWeapon < 0 && mode.weaponOrder.length === 0;
 }
 
 /** Classe jouée dans ce mode (classe par défaut si celle choisie n'y est pas permise). */
 export function effectiveClass(mode: ModeConfig, id: ClassId): ClassId {
+  if (mode.explosive) return 'trapper';
   return classAllowed(mode, id) ? id : DEFAULT_CLASS;
 }
