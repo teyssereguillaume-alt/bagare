@@ -2,8 +2,8 @@
  * Mines du piégeur, dessinées d'après le serveur (instantanés).
  * - Mines du joueur local : bien visibles (couleurs vives, contour, voyant,
  *   cercle de déclenchement quand elles sont armées).
- * - Mines des autres : discrètes (petites, ternes, sans contour, voyant à
- *   peine visible). Le serveur ne les envoie d'ailleurs que de près et en vue
+ * - Mines des autres : discrètes (petites, ternes, sans contour), signalées
+ *   par un petit point rouge lumineux permanent. Le serveur ne les envoie d'ailleurs que de près et en vue
  *   directe.
  * Une mine déclenchée clignote en rouge (bips) juste avant d'exploser.
  */
@@ -16,6 +16,8 @@ interface MineVisual {
   group: THREE.Group;
   led: THREE.Mesh;
   ledMat: THREE.MeshBasicMaterial;
+  /** Halo lumineux autour du voyant (mines des autres : petit point rouge lumineux). */
+  halo: THREE.Sprite | null;
   ring: THREE.Mesh | null;
   own: boolean;
   state: MineSnap['s'];
@@ -111,8 +113,15 @@ export class MineVisuals {
         v.led.visible = v.state === 0 ? Math.sin(ph * 14) > 0 : Math.sin(ph * 3) > -0.6;
         if (v.ring) (v.ring.material as THREE.MeshBasicMaterial).opacity = 0.16 + Math.sin(ph * 3) * 0.06;
       } else {
-        // Mines des autres : un bref éclat rouge terne toutes les 2 s.
-        v.led.visible = (ph % 2) < 0.08;
+        // Mines des autres : petit point rouge lumineux, toujours allumé, qui pulse doucement.
+        v.ledMat.color.setHex(0xff2a2a);
+        v.led.visible = true;
+        v.led.scale.setScalar(1);
+      }
+      if (v.halo) {
+        v.halo.visible = v.led.visible;
+        const k = v.state === 2 ? 1 : 0.8 + Math.sin(ph * 4) * 0.15;
+        (v.halo.material as THREE.SpriteMaterial).opacity = k;
       }
     }
   }
@@ -122,7 +131,7 @@ export class MineVisuals {
   }
 
   /** Diagnostic des tests : mines affichées (propres / autres) et leur aspect. */
-  debug(): { id: number; own: boolean; state: number; scale: number; outline: boolean; ring: boolean }[] {
+  debug(): { id: number; own: boolean; state: number; scale: number; outline: boolean; ring: boolean; redDot: boolean }[] {
     return [...this.mines.entries()].map(([id, v]) => ({
       id,
       own: v.own,
@@ -130,6 +139,8 @@ export class MineVisuals {
       scale: v.group.scale.x,
       outline: v.group.getObjectByName('outline') !== undefined,
       ring: !!v.ring?.visible,
+      // Point rouge lumineux allumé (voyant rouge + halo).
+      redDot: v.led.visible && v.ledMat.color.r > 0.9 && v.ledMat.color.g < 0.3 && !!v.halo?.visible,
     }));
   }
 
@@ -159,10 +170,21 @@ function build(own: boolean): MineVisual {
     }
     addOutline(body, 0.02).name = 'outline';
   }
-  const ledMat = new THREE.MeshBasicMaterial({ color: own ? 0xffa000 : 0x8a2020, transparent: !own, opacity: own ? 1 : 0.55 });
-  const led = new THREE.Mesh(new THREE.SphereGeometry(own ? 0.03 : 0.018, 10, 8), ledMat);
+  // Voyant : vif pour le poseur ; pour les autres, petit point rouge lumineux (seul signe bien visible).
+  const ledMat = new THREE.MeshBasicMaterial({ color: own ? 0xffa000 : 0xff2a2a, toneMapped: false });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(own ? 0.03 : 0.026, 10, 8), ledMat);
   led.position.y = 0.12;
   group.add(led);
+  let halo: THREE.Sprite | null = null;
+  if (!own) {
+    halo = new THREE.Sprite(
+      // Mélange normal (pas additif) : le halo reste bien rouge même sur un sol clair.
+      new THREE.SpriteMaterial({ map: glowTexture(), color: 0xff1010, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }),
+    );
+    halo.scale.setScalar(0.3);
+    halo.position.y = 0.12;
+    group.add(halo);
+  }
   let ring: THREE.Mesh | null = null;
   if (own) {
     // Cercle de déclenchement (1,5 m) sur la surface : on sait où l'adversaire la déclenchera.
@@ -176,5 +198,22 @@ function build(own: boolean): MineVisual {
     group.add(ring);
   }
   if (!own) group.scale.setScalar(0.8);
-  return { group, led, ledMat, ring, own, state: 0, phase: 0 };
+  return { group, led, ledMat, halo, ring, own, state: 0, phase: 0 };
+}
+
+let glowTex: THREE.CanvasTexture | null = null;
+/** Dégradé radial blanc → transparent (halo des voyants). */
+function glowTexture(): THREE.CanvasTexture {
+  if (glowTex) return glowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.7)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  glowTex = new THREE.CanvasTexture(c);
+  return glowTex;
 }

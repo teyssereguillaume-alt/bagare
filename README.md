@@ -236,8 +236,8 @@ permanence** (il court dès qu'il avance, sans Maj ; il ne peut ni tirer ni vise
 - **Discrètes pour les autres, visibles pour le piégeur** : il voit toutes ses
   mines, de loin, jaunes et noires avec contour, voyant (orange pendant l'armement,
   puis vert) et cercle de déclenchement au sol. Les autres joueurs ne voient qu'une
-  petite galette terne, sans contour, avec un bref éclat rouge toutes les 2 s, et
-  seulement **à moins de 9 m et en vue directe** : le serveur n'envoie pas les autres
+  petite galette terne, sans contour, signalée par un **petit point rouge lumineux**
+  (toujours allumé, pulsation douce), et seulement **à moins de 9 m et en vue directe** : le serveur n'envoie pas les autres
   mines, un client modifié ne peut donc pas les révéler.
 - Les mines restent après la mort du piégeur et disparaissent à la manche suivante
   (ou s'il quitte la partie).

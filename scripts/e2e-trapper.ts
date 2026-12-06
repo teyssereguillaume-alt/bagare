@@ -177,14 +177,14 @@ try {
   Object.assign(pb.sim, { x: target.pos[0], y: CENTER_TO_FEET, z: target.pos[2] + 4.5, vx: 0, vy: 0, vz: 0 });
   await look(B, -0.45, 0);
   const bNear = await until(async () => {
-    const l = (await info(B)).mines as { own: boolean; outline: boolean; scale: number }[];
+    const l = (await info(B)).mines as { own: boolean; outline: boolean; scale: number; redDot: boolean }[];
     return l.length > 0 ? l : null;
   }, 3000);
   await sleep(400);
   await B.p.screenshot({ path: `${SHOTS}/63-piegeur-mine-discrete.png` });
   check(
-    'Bob, à 4,5 m et en vue directe : la mine apparaît, discrète (petite, terne, sans contour)',
-    !!bNear && bNear.every((m) => !m.own && !m.outline && m.scale < 1),
+    'Bob, à 4,5 m et en vue directe : la mine apparaît, discrète (petite, terne, sans contour) avec un petit point rouge lumineux',
+    !!bNear && bNear.every((m) => !m.own && !m.outline && m.scale < 1 && m.redDot),
     bNear ? `${bNear.length} mine(s)` : 'aucune',
   );
 
