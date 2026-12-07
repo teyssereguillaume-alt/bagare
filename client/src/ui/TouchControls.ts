@@ -167,7 +167,8 @@ export class TouchControls {
     this.buttons.fire.classList.toggle('off', !b.fire);
     this.fireIcon.textContent = b.fireLabel?.icon ?? '🎯';
     this.fireLabel.textContent = b.fireLabel?.label ?? 'TIR';
-    this.buttons.fire.classList.toggle('mine', !!b.fireLabel);
+    this.buttons.fire.classList.toggle('mine', b.fireLabel?.icon === '🧨');
+    this.buttons.fire.classList.toggle('knife', b.fireLabel?.icon === '🔪');
     this.buttons.aim.classList.toggle('off', !b.aim);
     this.buttons.reload.classList.toggle('off', !b.reload);
     this.buttons.jump.classList.toggle('off', !b.jump);

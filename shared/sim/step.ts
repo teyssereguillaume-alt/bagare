@@ -16,6 +16,7 @@ import {
   WALK_SPEED,
 } from '../constants/game';
 import { HUNT, STANCE } from '../constants/hunt';
+import { KNIFE, KNIFE_WEAPON } from '../constants/knife';
 import { NO_WEAPON } from '../constants/trapper';
 import { WEAPONS, WEAPON_COUNT, fireInterval } from '../constants/weapons';
 import { KEY, type InputCmd } from '../types/protocol';
@@ -31,6 +32,8 @@ export interface Mover {
 
 export interface StepResult {
   fired: boolean;
+  /** Coup de couteau porté pendant ce pas (mode Corps à corps). */
+  slashed: boolean;
   weapon: number;
   reloadStarted: boolean;
   reloadFinished: boolean;
@@ -50,6 +53,7 @@ export function sanitizeAngles(yaw: number, pitch: number): { yaw: number; pitch
 export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: number): StepResult {
   const res: StepResult = {
     fired: false,
+    slashed: false,
     weapon: s.weapon,
     reloadStarted: false,
     reloadFinished: false,
@@ -90,7 +94,9 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
   // Cache-cache : le joueur déguisé se déplace librement mais n'a pas d'arme.
   // Piégeur : pas d'arme non plus, et il court dès qu'il avance.
   const trapper = s.lockedWeapon === NO_WEAPON;
-  const unarmed = prone || s.stance === STANCE.prop || trapper;
+  // Corps à corps : couteau en main, aucune arme à feu (ni visée, ni rechargement).
+  const knife = s.lockedWeapon === KNIFE_WEAPON;
+  const unarmed = prone || s.stance === STANCE.prop || trapper || knife;
   s.aiming = active && !unarmed && (k & KEY.aim) !== 0 && s.switchT <= 0;
   s.sprinting = active && !restricted && ((k & KEY.sprint) !== 0 || trapper) && fwd > 0 && !s.aiming;
   let maxSpeed = s.sprinting ? SPRINT_SPEED : WALK_SPEED;
@@ -194,6 +200,11 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
         res.reloadStarted = true;
       }
     }
+  }
+  if (active && knife && firePressed && s.cooldown <= 0) {
+    s.cooldown = KNIFE.cooldown;
+    s.sprinting = false;
+    res.slashed = true;
   }
   s.trigger = firePressed;
   res.weapon = s.weapon;

@@ -69,6 +69,9 @@ const PROP_SHAPES: Partial<Record<PropType, { name: string; parts: DisguisePart[
   },
   cactus: { name: 'un cactus', parts: [{ c: [0.05, 1.25, 0], s: [1.6, 2.5, 0.64] }] },
   skull: { name: 'un crâne', parts: [{ c: [0, 0.25, 0], s: [1.3, 0.5, 0.8] }] },
+  weights: { name: 'un banc de musculation', parts: [{ c: [0, 0.45, 0], s: [1.7, 0.9, 0.7] }] },
+  laundry: { name: 'un chariot de linge', parts: [{ c: [0, 0.6, 0], s: [1.4, 1.2, 0.9] }] },
+  toilet: { name: 'des toilettes', parts: [{ c: [0, 0.4, 0], s: [0.5, 0.8, 0.7] }] },
 };
 
 const BOX_NAMES: Partial<Record<BoxKind, string>> = {

@@ -4,6 +4,7 @@
  * changement d'arme, visée).
  */
 import * as THREE from 'three';
+import { KNIFE_WEAPON } from '@shared/constants/knife';
 import { WEAPONS, type WeaponId } from '@shared/constants/weapons';
 import { addOutline, starTexture, toon } from './Materials';
 import { portraitZoom } from './viewport';
@@ -153,6 +154,10 @@ export class WeaponViewModel {
   private readonly tmp = new THREE.Vector3();
   /** Piégeur : mine tenue en main (pas d'arme). */
   private readonly heldMine: THREE.Group;
+  /** Corps à corps : couteau en main, geste de coup (1 → 0) et sens du dernier coup. */
+  private readonly heldKnife: THREE.Group;
+  private slashT = 0;
+  private slashSide = 1;
 
   constructor(armColor: number) {
     this.camera = new THREE.PerspectiveCamera(65, 1, 0.01, 10);
@@ -179,6 +184,9 @@ export class WeaponViewModel {
     this.heldMine = buildHeldMine();
     this.heldMine.visible = false;
     this.pivot.add(this.heldMine);
+    this.heldKnife = buildHeldKnife();
+    this.heldKnife.visible = false;
+    this.pivot.add(this.heldKnife);
     // Éclair de bouche
     this.flash = new THREE.Mesh(
       new THREE.PlaneGeometry(0.35, 0.35),
@@ -210,6 +218,17 @@ export class WeaponViewModel {
     this.kickAmount = 1.2;
   }
 
+  /** Corps à corps : coup de couteau, en alternant revers et coup droit. */
+  slash(): void {
+    this.slashT = 1;
+    this.slashSide = -this.slashSide;
+  }
+
+  /** Geste de coup en cours (tests et captures). */
+  get slashing(): boolean {
+    return this.slashT > 0;
+  }
+
   fire(weapon: number): void {
     const w = WEAPONS[weapon]!;
     this.kickT = 1;
@@ -237,7 +256,12 @@ export class WeaponViewModel {
     this.pivot.visible = s.visible;
     if (!s.visible) return;
     this.setWeapon(s.weapon);
-    this.heldMine.visible = s.weapon < 0;
+    this.heldMine.visible = s.weapon < 0 && s.weapon !== KNIFE_WEAPON;
+    this.heldKnife.visible = s.weapon === KNIFE_WEAPON;
+    if (s.weapon === KNIFE_WEAPON) {
+      this.updateHeldKnife(dt, s);
+      return;
+    }
     if (s.weapon < 0) {
       this.updateHeldMine(dt, s);
       return;
@@ -330,10 +354,70 @@ export class WeaponViewModel {
     this.flash.visible = false;
   }
 
+  /**
+   * Couteau : tenu lame vers l'avant, côté droit ; le coup balaie l'écran en
+   * diagonale (alternativement vers la gauche et vers la droite) puis revient.
+   */
+  private updateHeldKnife(dt: number, s: ViewModelState): void {
+    this.aimBlend += (0 - this.aimBlend) * Math.min(1, dt * 14);
+    const moving = s.grounded ? Math.min(1, s.speed / 6) : 0;
+    this.bobPhase += dt * (s.sprinting ? 13 : 9) * (moving > 0.05 ? 1 : 0);
+    const bobAmp = moving * (s.sprinting ? 0.04 : 0.022);
+    this.sway.x += (-s.lookDx * 0.0006 - this.sway.x) * Math.min(1, dt * 10);
+    this.sway.y += (s.lookDy * 0.0006 - this.sway.y) * Math.min(1, dt * 10);
+    this.sway.clampScalar(-0.04, 0.04);
+    // Coup en 0,28 s : élan rapide (60 %), puis retour.
+    this.slashT = Math.max(0, this.slashT - dt / 0.28);
+    const t = 1 - this.slashT;
+    const swing = this.slashT > 0 ? (t < 0.6 ? Math.sin((t / 0.6) * (Math.PI / 2)) : Math.cos(((t - 0.6) / 0.4) * (Math.PI / 2))) : 0;
+    const side = this.slashSide;
+    this.pivot.position.set(
+      0.2 - swing * (0.22 + side * 0.08) + Math.cos(this.bobPhase) * bobAmp + this.sway.x,
+      -0.2 + swing * 0.06 * side + Math.abs(Math.sin(this.bobPhase)) * bobAmp + this.sway.y,
+      -0.42 - swing * 0.18,
+    );
+    this.pivot.rotation.set(-0.15 - swing * 0.35, 0.25 + swing * 0.9 + this.sway.x * 2, (s.sprinting ? 0.35 : 0.1) + swing * 0.9 * side);
+    this.arm.visible = true;
+    this.arm.position.set(0, -0.02, 0.05);
+    this.flash.visible = false;
+  }
+
   /** Mise à l'échelle du champ de vision de l'arme pendant la visée. */
   get aimAmount(): number {
     return this.aimBlend;
   }
+}
+
+/** Couteau de combat (vue à la première personne) : manche, garde, lame vers -z. */
+export function buildHeldKnife(scale = 1): THREE.Group {
+  const g = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.13, 10), toon(0x2b2d42));
+  handle.rotation.x = Math.PI / 2;
+  handle.position.z = 0.02;
+  addOutline(handle, 0.006);
+  for (let i = 0; i < 3; i++) {
+    const grip = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.004, 4, 12), toon(0x8d5524));
+    grip.position.z = -0.02 + i * 0.04;
+    g.add(grip);
+  }
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.018), toon(0x8d99ae));
+  guard.position.z = -0.05;
+  addOutline(guard, 0.005);
+  // Lame : plate, dos droit, pointe biseautée.
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.045, 0.2), toon(0xdfe6ee, { emissive: 0x1c2530 }));
+  blade.position.set(0, 0.004, -0.16);
+  addOutline(blade, 0.005);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.0235, 0.06, 4), toon(0xdfe6ee, { emissive: 0x1c2530 }));
+  tip.rotation.x = -Math.PI / 2;
+  tip.rotation.y = Math.PI / 4;
+  tip.scale.set(0.34, 1, 1);
+  tip.position.set(0, 0.004, -0.29);
+  const edge = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.008, 0.2), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  edge.position.set(0, -0.016, -0.16);
+  g.add(handle, guard, blade, tip, edge);
+  g.position.set(0, -0.03, 0.02);
+  g.scale.setScalar(scale);
+  return g;
 }
 
 /** Mine tenue par le piégeur (vue à la première personne). */

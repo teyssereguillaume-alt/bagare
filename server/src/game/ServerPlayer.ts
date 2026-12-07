@@ -13,6 +13,9 @@ export class ServerPlayer {
   lastProcessedSeq = -1;
   /** Dernière entrée mise en file (anti-rejeu). */
   lastQueuedSeq = -1;
+  /** Apparitions (manches et réapparitions) : numéro et orientation choisie, envoyés au client. */
+  spawnSeq = 0;
+  spawnYaw = 0;
   private readonly queue: InputCmd[] = [];
   /** Budget d'entrées : empêche un client d'accélérer sa simulation. */
   private budget = INPUT_BURST;

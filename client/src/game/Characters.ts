@@ -3,9 +3,10 @@
  * procédurale (marche, course, saut, tir, rechargement, mort, victoire, défaite).
  */
 import * as THREE from 'three';
+import { KNIFE_WEAPON } from '@shared/constants/knife';
 import { WEAPONS } from '@shared/constants/weapons';
 import { addOutline, starTexture, toon } from './Materials';
-import { makeWeaponModel } from './Weapons';
+import { buildHeldKnife, makeWeaponModel } from './Weapons';
 
 export interface AvatarState {
   speed: number;
@@ -47,6 +48,10 @@ export class CharacterAvatar {
   private readonly stars: THREE.Group;
   private walkPhase = 0;
   private recoil = 0;
+  /** Corps à corps : couteau tenu, geste de coup (1 → 0) et sens du dernier coup. */
+  private readonly knife: THREE.Group;
+  private slashT = 0;
+  private slashSide = 1;
   private deathT = 0;
   private modeT = 0;
   private mode: AvatarMode = 'play';
@@ -137,6 +142,13 @@ export class CharacterAvatar {
       this.weapons.push(m.group);
     }
 
+    // Lame vers l'avant et un peu vers le haut, au bout du poing (bras tendu à ~70°).
+    this.knife = buildHeldKnife(1.6);
+    this.knife.rotation.x = -0.6;
+    this.knife.position.set(0, -0.02, -0.04);
+    this.knife.visible = false;
+    this.weaponHolder.add(this.knife);
+
     // Jambes
     const leg = new THREE.CapsuleGeometry(0.11, 0.3, 4, 10);
     const shoe = new THREE.BoxGeometry(0.2, 0.13, 0.3);
@@ -169,6 +181,13 @@ export class CharacterAvatar {
 
   setWeapon(i: number): void {
     this.weapons.forEach((w, idx) => (w.visible = idx === i));
+    this.knife.visible = i === KNIFE_WEAPON;
+  }
+
+  /** Coup de couteau (vu par les autres joueurs). */
+  slash(): void {
+    this.slashT = 1;
+    this.slashSide = -this.slashSide;
   }
 
   fire(): void {
@@ -248,6 +267,16 @@ export class CharacterAvatar {
       this.armL.rotation.y = -0.7;
     }
     if (s.sprinting && !s.aiming) this.armR.rotation.x = 0.6 + swing * 0.3;
+    // Couteau : bras droit en garde, puis grand geste latéral au coup.
+    this.slashT = Math.max(0, this.slashT - dt / 0.3);
+    if (s.weapon === KNIFE_WEAPON) {
+      const t = 1 - this.slashT;
+      const sw = this.slashT > 0 ? Math.sin(t * Math.PI) : 0;
+      this.armR.rotation.x = (s.sprinting ? 0.9 : 1.2) + aimPitch * 0.6 + sw * 0.35;
+      this.armR.rotation.y = 0.35 - sw * 1.4 * (this.slashSide > 0 ? 1 : 0.6);
+      this.armR.rotation.z = sw * 0.6 * this.slashSide;
+      this.torso.rotation.y = -sw * 0.35 * this.slashSide;
+    }
 
     // Rechargement : arme abaissée, bras gauche qui s'agite
     if (s.reloading) {

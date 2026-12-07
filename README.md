@@ -3,14 +3,15 @@
 **FPS multijoueur de 2 à 5 joueurs (chacun pour soi), style cartoon 3D, jouable directement dans le navigateur, sur ordinateur comme sur téléphone et tablette.**
 
 De deux à cinq joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
-base spatiale ou désert, dans l'un des **7 modes de jeu** (duel en manches, match à
-mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache). Aucune installation pour
+base spatiale, désert ou pénitencier, dans l'un des **9 modes de jeu** (duel en manches, match à
+mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache, explosif,
+corps à corps au couteau). Aucune installation pour
 les joueurs : un lien suffit.
 
 - **Ordinateur et mobile dans la même partie** : clavier et souris sur PC, commandes
   tactiles (joystick, visée au doigt, boutons) sur téléphone et tablette
 - Salles privées avec un **code de 6 caractères** (**2 à 5 joueurs**, chacun pour soi ; la Chasse se joue à 2)
-- **4 arènes** jouables et **7 modes de jeu**, choisis dans le salon avant la partie
+- **5 arènes** jouables et **9 modes de jeu**, choisis dans le salon avant la partie
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
 - **Serveur autoritaire** (simulation à 60 Hz, 20 instantanés réseau/s) : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
 - Prédiction locale (déplacements **et** tirs), réconciliation et interpolation côté client : le marqueur de touche s'affiche sans attendre le réseau
@@ -120,7 +121,9 @@ au sort** dans l'arène, à chaque manche :
   de la taille de l'arène et du nombre de joueurs) et **hors de vue** les uns des
   autres. Si le tirage n'y arrive pas, la distance demandée baisse peu à peu, puis la
   condition de vue est abandonnée : il y a toujours un point ;
-- chacun démarre tourné vers le côté le plus dégagé (jamais face à un mur) ;
+- chacun démarre tourné vers le côté le plus dégagé (jamais face à un mur) : le
+  serveur envoie cette orientation au joueur, dont la caméra s'y tourne à chaque
+  apparition ;
 - en mode à réapparition, le joueur revient au même genre de point, loin des
   adversaires **vivants** et hors de leur vue si possible.
 
@@ -139,6 +142,7 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Atout de classe | E |
 | Lancer la grenade | G |
 | Piégeur : poser une mine | Clic gauche ou G (mode Explosif : clic gauche seulement, G lance une grenade) |
+| Corps à corps : coup de couteau | Clic gauche (maintenu : un coup toutes les 0,5 s) |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -193,6 +197,17 @@ la qualité graphique est **basse** par défaut au premier lancement sur mobile.
 | **Ville miniature** | Avenue, mairie à horloge, voitures, arbres | Passerelles piétonnes au-dessus de l'avenue, toit de la boulangerie, échafaudage du chantier, ruelle derrière l'hôtel |
 | **Base spatiale** | Station en orbite, étoiles, planète à anneaux | Réacteur central animé, laboratoire à toit accessible, passerelle le long de la coque, rampe de lancement |
 | **Arène désertique** | Canyon, mesas, oasis | Pyramide à gradins et obélisque, ruines, tour de guet, arche rocheuse |
+| **Pénitencier** | Intérieur sous plafond de béton, cour centrale à ciel ouvert | Mirador au milieu de la cour grillagée (panier de basket, banc de musculation), blocs de 5 cellules à barreaux surmontés d'une coursive, réfectoire, parloir, poste de garde |
+
+**Pénitencier** : tout se passe à l'intérieur ; seul le plafond au-dessus de la cour
+est ouvert sur le ciel. Les **barreaux des cellules** et le **grillage de la cour**
+arrêtent les joueurs mais pas les balles, la vue, les grenades ni les mines (comme
+les barrières des autres arènes) : on peut tirer d'une cellule ou à travers la cour.
+Chaque cellule a une porte ouverte, un lit superposé et des toilettes ; la coursive
+au-dessus des cellules (escalier côté cour) est le poste de tir en hauteur. Le
+mirador, plein, coupe la ligne de vue entre les deux moitiés ; son projecteur balaie
+la cour (décor). En cache-cache, on peut se déguiser en banc de musculation, chariot
+de linge ou toilettes.
 
 Les arènes ont été **agrandies de 40 %** (×1,4 en largeur, en profondeur et en
 hauteur : bâtiments, passerelles et objets compris) pour laisser de la place à
@@ -283,6 +298,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 🦌 **Chasse** (2 joueurs) | Tour par tour : un chasseur debout au sniper, une proie à quatre pattes derrière un muret | 100 points | Tours de 3 s + 15 s (40 tours au plus) |
 | 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
 | 💥 **Explosif** | Tout le monde est piégeur : pas d'arme, mines sans limite et grenades à volonté | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
+| 🔪 **Corps à corps** | Couteau seulement, dans le pénitencier : 3 coups éliminent, un seul dans le dos | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
   éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
@@ -366,6 +382,25 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 
   Une vie par manche, comme le duel classique ; toutes les mines disparaissent à
   chaque nouvelle manche. Trousses de soin présentes.
+- **Corps à corps** : se joue **toujours dans le pénitencier** (choisir le mode
+  sélectionne cette arène ; les autres sont grisées et refusées par le serveur tant
+  que le mode est choisi). Chacun n'a qu'un **couteau** :
+  - **clic gauche** (bouton **🔪 COUP** sur téléphone) : coup de couteau, un toutes les
+    **0,5 s** (bouton maintenu : coups enchaînés). Il touche l'adversaire le plus proche
+    **à portée de bras** (1,8 m des yeux à la surface du corps), **devant soi** (cône de
+    50° autour du regard ; un adversaire collé compte toujours) et **sans mur entre
+    les deux** — les barreaux et le grillage laissent passer le bras ;
+  - **34 dégâts** : **trois coups** éliminent ; un coup **dans le dos** (l'attaquant dans
+    un cône de 120° derrière la cible) fait **100 dégâts** et élimine d'un coup
+    (« DANS LE DOS » dans le fil). Le Blindage (Action) réduit aussi ce coup ;
+  - comme pour les tirs, le serveur replace l'adversaire (position **et** orientation)
+    là où l'attaquant le voyait (compensation de latence) ;
+  - pas d'arme à feu, pas de visée, pas de rechargement, **pas de grenade** ; la course
+    reste permise ; les trousses de soin sont présentes ;
+  - atouts de classe permis (Camouflage, Radar, Blindage), sauf le **Piégeur**, qui
+    n'a pas de couteau : il joue la classe Action ;
+  - l'adversaire voit et entend le geste de chaque coup (« fffit », choc mat s'il
+    touche). Une vie par manche, premier à 5 manches.
 
 ### Règles
 
@@ -419,6 +454,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:mobile` | Un ordinateur contre un téléphone émulé (écran tactile), toutes les commandes tactiles (voir §6) |
 | `npm run test:trapper` | Classe Piégeur : pose des mines, limite de 5, visibilité, explosion, Détonation, mobile (voir §6) |
 | `npm run test:explosive` | Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté, ordinateur contre téléphone (voir §6) |
+| `npm run test:knife` | Mode Corps à corps : arène imposée, couteau, coups de face et dans le dos, ordinateur contre téléphone (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -448,14 +484,14 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**178 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**207 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
   avec les murs, armes semi-automatiques, rechargement, changement d'arme, dégâts selon
   la distance, hitbox tête et corps, dispersion des tirs déterministe, montée des
   rampes sans perte de vitesse.
-- **Arènes** (les 4) : symétrie parfaite, aucune ligne de vue entre les zones
+- **Arènes** (les 5) : symétrie parfaite, aucune ligne de vue entre les zones
   d'apparition de la Chasse, apparitions libres et au sol, **points d'apparition
   aléatoires** (plus de 60 par arène, répartis sur toute la surface, chacun libre, au
   sol et atteignable à pied), et **exploration automatique** de toute
@@ -523,13 +559,24 @@ Socket.IO à un vrai serveur :
   mine), à volonté mais une par seconde au plus ; hors de ce mode, le piégeur n'a
   toujours pas de grenade ; mines retirées à la manche suivante ; charge mesurée avec
   750 mines (5 joueurs × 150) : calcul et instantanés en moins de 8 ms.
+- **Corps à corps** (`tests/knife.test.ts`, 19 tests) : choix de la cible (portée,
+  cône du regard, cible collée, mur, la plus proche, coup dans le dos ou non selon
+  l'angle) ; simulation partagée (un coup toutes les 0,5 s au clic maintenu, munitions
+  intactes, ni visée ni rechargement ni changement d'arme, course permise) ; dans
+  l'arène : couteau pour tous, aucune grenade, G et clic sans tir ni lancer, trois
+  coups de face pour éliminer, un seul dans le dos, coup dans le vide signalé sans
+  dégâts, mur qui arrête le coup mais pas les barreaux d'une cellule, compensation de
+  latence (cible replacée où l'attaquant la voyait), Blindage qui survit au coup dans
+  le dos ; salon : le mode impose le pénitencier et refuse une autre arène.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
-- **Apparitions aléatoires** (`tests/spawns.test.ts`, 18 tests) : sur les 4 arènes, à
+- **Apparitions aléatoires** (`tests/spawns.test.ts`, 22 tests) : sur les 5 arènes, à
   2, 3 et 5 joueurs et sur 8 tirages chacun, points tirés parmi les cases libres,
   éloignés les uns des autres et hors de vue (à 2 et 3) ; points différents d'une
-  manche à l'autre et dans les 4 quarts de l'arène ; orientation vers un côté dégagé ;
+  manche à l'autre et dans les 4 quarts de l'arène ; orientation vers un côté dégagé,
+  transmise au client dans l'instantané (même après ses entrées, nouveau numéro à
+  chaque manche et réapparition) ;
   joueurs au sol et libres de bouger ; réapparition loin des adversaires vivants et
   hors de leur vue (un adversaire éliminé ne compte pas) ; la Chasse garde ses enclos.
 - **Parties à plusieurs** (`tests/multiplayer.test.ts`, 13 tests) : salon à 4 (le
@@ -564,7 +611,8 @@ Ce test pilote deux navigateurs Chromium réels :
 - menu, création de salle, code invalide, 3ᵉ joueur refusé ;
 - choix des classes (Discrète et Support) et de l'arène, synchronisés entre les deux
   navigateurs (la partie se joue ensuite dans la ville miniature) ;
-- prêt, Pointer Lock, déplacements synchronisés, tir, rechargement ;
+- prêt, Pointer Lock, caméra tournée vers le côté dégagé choisi par le serveur,
+  déplacements synchronisés, tir, rechargement ;
 - 4 trousses affichées, radar sonore (E) qui signale les pas de l'adversaire,
   camouflage (E) : l'adversaire disparaît pendant 5 s puis réapparaît ;
 - grenade (G) visible chez l'adversaire, puis compte à rebours de 20 s avant la suivante ;
@@ -645,6 +693,15 @@ grenades « ×∞ », 7 mines posées au clic et toutes gardées, grenade à la 
 MINE et bouton grenade ; une grenade blesse l'adversaire ; mines retirées à la manche
 suivante. Captures `70` à `73`.
 
+`npm run test:knife` joue le mode **Corps à corps** entre un ordinateur et un
+téléphone émulé : en partant de la ville miniature, choisir le mode impose le
+pénitencier chez les deux joueurs (les 4 autres arènes grisées) et grise le piégeur ;
+en jeu, couteau en main pour les deux (HUD « COUTEAU », ni armes ni grenade) ; trois
+clics d'Alice éliminent Bob (34 PV par coup, geste vu par Bob, fil « [Couteau] ») ;
+manche suivante, un seul coup dans le dos (« DANS LE DOS ») ; sur le téléphone, bouton
+« COUP » qui blesse Alice, sans visée, rechargement ni grenade ; la touche G ne lance
+rien. Captures `80` à `84`.
+
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
@@ -657,6 +714,7 @@ npm run test:multi
 npm run test:mobile
 npm run test:trapper
 npm run test:explosive
+npm run test:knife
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -780,10 +838,10 @@ duel-zone/
 │       ├── networking/        Événements Socket.IO, sessions, boucle de ticks
 │       └── security/          Validation, limitation de débit, origines
 ├── shared/                    Code commun client + serveur
-│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
+│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), couteau (knife.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
 │   ├── types/protocol.ts      Protocole réseau typé
-│   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts)
-│   └── maps/                  Les 4 arènes, terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
+│   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts, coup de couteau melee.ts)
+│   └── maps/                  Les 5 arènes, terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
 ├── tests/                     Tests Vitest + robot client
 ├── scripts/                   Build serveur, test navigateur, création du ZIP
 ├── render.yaml                Blueprint Render
@@ -954,6 +1012,11 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   environ 15 Ko par instantané pour un joueur, 20 fois par seconde : supportable en
   Wi-Fi, lourd sur un réseau mobile faible. En partie normale, on en pose bien moins.
   L'équilibre (grenade toutes les secondes) n'a été testé que par des robots.
+- Corps à corps : le coup est instantané (pas de temps d'armement ni d'esquive) et le
+  cône de 50° est volontairement généreux pour compenser l'absence de visée ; avec la
+  latence, un joueur peut être touché juste après avoir reculé (comme pour les tirs).
+  L'équilibre (34 dégâts, 0,5 s, coup dans le dos mortel, Camouflage permis) n'a été
+  testé que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

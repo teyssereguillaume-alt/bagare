@@ -280,6 +280,18 @@ export class AudioEngine {
     this.noise(out, t + 0.04, 0.25, 0.5, 'bandpass', 900, 1.5, 2500);
   }
 
+  /** Corps à corps : coup de couteau (« fffit » de l'air fendu), plus un choc mat s'il touche. */
+  slash(pos: Vec3 | null, hit: boolean): void {
+    const out = this.spatial(pos, pos ? 0.9 : 0.6);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, 0.16, 0.55, 'bandpass', 2600, 2.5, 5200);
+    if (hit) {
+      this.noise(out, t + 0.07, 0.09, 0.8, 'lowpass', 900);
+      this.tone(out, t + 0.07, 0.08, 'triangle', 220, 110, 0.35);
+    }
+  }
+
   /** Piégeur : pose d'une mine (« clac » magnétique, discret). */
   minePlace(): void {
     const out = this.spatial(null, 0.55);

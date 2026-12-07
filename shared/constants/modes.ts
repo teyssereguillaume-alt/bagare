@@ -1,5 +1,6 @@
 import { HIDESEEK } from './hideseek';
 import { HUNT } from './hunt';
+import { KNIFE } from './knife';
 import { EXPLOSIVE } from './trapper';
 
 /**
@@ -7,7 +8,7 @@ import { EXPLOSIVE } from './trapper';
  * règles (manches ou réapparitions, score, arme imposée, zone…).
  */
 
-export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek' | 'explosive';
+export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek' | 'explosive' | 'knife';
 
 export interface ModeConfig {
   id: ModeId;
@@ -56,6 +57,13 @@ export interface ModeConfig {
    * volonté (constants/trapper.ts, EXPLOSIVE).
    */
   explosive: boolean;
+  /**
+   * Corps à corps : couteau seul pour tous (constants/knife.ts), pas de grenade ;
+   * le piégeur (sans couteau) n'y est pas permis.
+   */
+  knife: boolean;
+  /** Arène imposée par le mode (identifiant), sinon celle choisie dans le salon. */
+  map?: string;
   /** Nombre maximal de joueurs dans ce mode (la Chasse se joue à deux). */
   maxPlayers: number;
 }
@@ -86,6 +94,7 @@ const BASE = {
   hunt: false,
   hideSeek: false,
   explosive: false,
+  knife: false,
 };
 
 export const MODES: readonly ModeConfig[] = [
@@ -190,6 +199,19 @@ export const MODES: readonly ModeConfig[] = [
     duration: 90,
     overtime: 30,
     explosive: true,
+  },
+  {
+    ...BASE,
+    id: 'knife',
+    name: 'Corps à corps',
+    description: `Couteau seulement, dans le pénitencier. Clic : coup de couteau (portée ${KNIFE.range} m) ; ${Math.ceil(100 / KNIFE.damage)} coups éliminent, un seul dans le dos. Pas de grenade. Une vie par manche, premier à 5 manches.`,
+    kind: 'rounds',
+    target: 5,
+    scoreUnit: 'manches',
+    duration: 90,
+    overtime: 30,
+    knife: true,
+    map: 'prison',
   },
 ];
 

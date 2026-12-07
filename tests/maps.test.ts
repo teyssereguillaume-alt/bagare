@@ -29,6 +29,13 @@ const HIGH_POINTS: Record<string, { label: string; at: P3 }[]> = {
     { label: 'toit du laboratoire', at: [-15, 4.6, 9] },
     { label: 'passerelle', at: [-13, 3.6, -17.5] },
   ],
+  prison: [
+    { label: 'coursive au-dessus des cellules', at: [-20, 3.6, -16] },
+    { label: 'intérieur de la première cellule', at: [-28.2, 0, -16.5] },
+    { label: 'intérieur de la dernière cellule', at: [-12.2, 0, -16.5] },
+    { label: 'réfectoire', at: [-19, 0, 14.4] },
+    { label: 'cour (près du mirador)', at: [-3, 0, 3] },
+  ],
   'desert-arena': [
     { label: 'tour de guet', at: [-14, 4.7, 14] },
     { label: 'intérieur des ruines', at: [-16, 0, -12] },

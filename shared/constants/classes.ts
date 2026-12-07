@@ -90,7 +90,7 @@ export function classAllowed(mode: ModeConfig, id: ClassId): boolean {
   // Mode Explosif : piégeur imposé à tous.
   if (mode.explosive) return id === 'trapper';
   if (id !== 'trapper') return true;
-  return !mode.hunt && !mode.hideSeek && mode.lockedWeapon < 0 && mode.weaponOrder.length === 0;
+  return !mode.knife && !mode.hunt && !mode.hideSeek && mode.lockedWeapon < 0 && mode.weaponOrder.length === 0;
 }
 
 /** Classe jouée dans ce mode (classe par défaut si celle choisie n'y est pas permise). */

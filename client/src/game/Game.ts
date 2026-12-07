@@ -8,6 +8,7 @@ import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES, STANCE, eyeHeightFor } from '@shared/constants/hunt';
 import { CENTER_TO_FEET, EYE_HEIGHT, GRENADE, MAX_INPUTS_PER_PACKET, SIM_DT } from '@shared/constants/game';
+import { KNIFE_WEAPON } from '@shared/constants/knife';
 import { EXPLOSIVE, MINE, NO_WEAPON } from '@shared/constants/trapper';
 
 const MAX_CATCHUP_STEPS = 15;
@@ -30,6 +31,7 @@ import {
   type GearSnap,
   type HideSeekSnap,
   type FlashEvent,
+  type SlashEvent,
   type HintEvent,
   type PickupEvent,
   type PingEvent,
@@ -88,6 +90,7 @@ const HEMI_BY_STYLE: Record<MapStyle, [number, number, number]> = {
   city: [0xe3f4ff, 0x8a8f7a, 1.6],
   space: [0xb9c8ff, 0x3a3f66, 1.5],
   desert: [0xfff1d6, 0xc99a5b, 1.55],
+  prison: [0xe6eef5, 0x8a8f96, 1.5],
 };
 
 export class Game {
@@ -162,6 +165,12 @@ export class Game {
   private huntTurnT = 0;
   /** Début de manche : orienter la caméra vers l'adversaire au premier instantané. */
   private faceFoe = false;
+  /** Corps à corps : coups portés (prédits) et coups adverses vus (tests). */
+  private slashes = 0;
+  private seenSlashes = 0;
+  /** Numéro de la dernière apparition appliquée à la caméra (voir Snapshot.sp). */
+  private spawnSeq = -1;
+  private spawnYaw = 0;
   /** Tour où le joueur local a tiré (ses trous sont déjà affichés par la prédiction). */
   private huntShotTurn = -1;
   /** Cache-cache : objets déguisés, ondes des indices, état de la manche. */
@@ -677,6 +686,14 @@ export class Game {
       const fresh = this.huntVisual.setServerHoles(s.hunt?.h ?? []);
       // Éclats de bois pour les trous que la prédiction locale n'a pas déjà montrés.
       if (s.hunt && this.huntShotTurn !== s.hunt.n) for (const hole of fresh) this.splinters(hole);
+    }
+    if (s.sp && s.sp[0] !== this.spawnSeq) {
+      // Nouvelle apparition : regarder du côté dégagé choisi par le serveur
+      // (la caméra décide ensuite de l'orientation envoyée dans les entrées).
+      this.spawnSeq = s.sp[0];
+      this.spawnYaw = s.sp[1];
+      this.cam.yaw = s.sp[1];
+      this.cam.pitch = 0;
     }
     if (s.me && this.faceFoe) {
       // Chasse : chacun commence face au muret de l'adversaire.
@@ -1292,6 +1309,8 @@ export class Game {
         if (down && !this.mineKeyHeld) this.onLocalMineKey();
         this.mineKeyHeld = down;
       }
+      // Corps à corps : couteau seul (ni visée, ni rechargement, ni grenade).
+      if (s.alive && this.isKnife) k &= ~(KEY.aim | KEY.reload | KEY.grenade);
       const cmd: InputCmd = { s: this.local.nextSeq(), k, y: this.cam.yaw, p: this.cam.pitch, w: this.desiredWeapon };
       if (k & KEY.fire) cmd.rt = Math.round(this.net.renderTime());
       const prevPos = this.tmpV2.set(s.x, s.y, s.z).clone();
@@ -1299,8 +1318,9 @@ export class Game {
       const prevWeapon = this.local.state.weapon;
       const res = this.local.predict(cmd);
       const st = this.local.state;
+      if (res.slashed) this.onLocalSlash();
       if (res.fired) this.onLocalFire(res.weapon, cmd.s, cmd.rt);
-      else if (k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
+      else if (!this.isKnife && k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
       if (res.reloadStarted && !wasReloading) this.audio.reload(WEAPONS[st.weapon]!.id);
       if (st.weapon !== prevWeapon) this.audio.switchWeapon();
       if (k & KEY.grenade && (!this.isTrapper || this.explosive)) this.onLocalGrenadeKey();
@@ -1397,7 +1417,7 @@ export class Game {
     const reloadProg = st.reload > 0 ? 1 - st.reload / w.reloadTime : -1;
     const switchProg = st.switchT > 0 ? 1 - st.switchT / w.switchTime : -1;
     this.viewModel.update(dt, {
-      weapon: this.isTrapper ? NO_WEAPON : st.weapon,
+      weapon: this.isTrapper ? NO_WEAPON : this.isKnife ? KNIFE_WEAPON : st.weapon,
       speed,
       grounded: st.grounded,
       sprinting: st.sprinting,
@@ -1445,6 +1465,7 @@ export class Game {
       locked: this.input.locked,
       gear: this.hudGear(),
       mines: this.isTrapper ? { placed: this.myMines, max: this.explosive ? Infinity : MINE.max } : null,
+      knife: this.isKnife,
       touch: this.input.touch ? this.touchButtons(alive, matchEnded) : null,
     });
   }
@@ -1491,6 +1512,18 @@ export class Game {
         grenade: this.explosive ? grenade : null,
       };
     }
+    if (this.isKnife) {
+      // Corps à corps : le bouton de tir donne un coup de couteau ; ni visée, ni rechargement, ni grenade.
+      return {
+        fire: playing,
+        fireLabel: { icon: '🔪', label: 'COUP' },
+        aim: false,
+        reload: false,
+        jump: playing || (!matchEnded && this.spectating !== null),
+        ability,
+        grenade: null,
+      };
+    }
     return {
       fire: armed,
       aim: armed,
@@ -1515,7 +1548,7 @@ export class Game {
         if (grenadeCd <= 0) grenadeCd = GRENADE.cooldown;
       }
     }
-    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd, unlimited: this.explosive };
+    return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd, unlimited: this.explosive, none: this.isKnife };
   }
 
   /** Surface visée à moins de 3 m, sinon le sol sous les pieds : là où le serveur posera la mine. */
@@ -1535,6 +1568,32 @@ export class Game {
   /** Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté. */
   private get explosive(): boolean {
     return !!this.room && getMode(this.room.mode).explosive;
+  }
+
+  /** Corps à corps : le joueur local n'a que son couteau (imposé par le serveur). */
+  private get isKnife(): boolean {
+    return this.local.state.lockedWeapon === KNIFE_WEAPON;
+  }
+
+  /**
+   * Coup de couteau prédit : geste et souffle tout de suite ; le serveur décide
+   * de la touche (marqueur, son de l'impact et dégâts arrivent avec l'événement « hit »).
+   */
+  private onLocalSlash(): void {
+    this.viewModel.slash();
+    this.audio.slash(null, false);
+    this.slashes++;
+  }
+
+  /** Corps à corps : coup de couteau d'un autre joueur (geste et son). */
+  onSlash(ev: SlashEvent): void {
+    if (this.mode !== 'match' || ev.by === this.mySlot) return;
+    const remote = this.players[ev.by];
+    if (!remote) return;
+    remote.avatar.slash();
+    const st = this.net.interpolatePlayer(ev.by);
+    this.audio.slash(st ? { x: st.x, y: st.y, z: st.z } : null, ev.hit);
+    this.seenSlashes++;
   }
 
   /** Le joueur local joue le piégeur (aucune arme, imposé par le serveur). */
@@ -1976,6 +2035,7 @@ export class Game {
       pos: [s.x, s.y, s.z],
       yaw: this.cam.yaw,
       pitch: this.cam.pitch,
+      spawn: [this.spawnSeq, this.spawnYaw],
       alive: s.alive,
       hp: this.local.hp,
       weapon: s.weapon,
@@ -1997,6 +2057,10 @@ export class Game {
       medkits: this.gear.medkitCount,
       grenadesInFlight: this.gear.grenadeCount,
       trapper: this.isTrapper,
+      knife: this.isKnife,
+      slashes: this.slashes,
+      seenSlashes: this.seenSlashes,
+      slashing: this.viewModel.slashing,
       explosive: this.explosive,
       myMines: this.myMines,
       mines: this.mineVis.debug(),

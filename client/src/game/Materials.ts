@@ -538,6 +538,49 @@ export function plankTexture(): THREE.CanvasTexture {
   });
 }
 
+/** Sol du pénitencier : grandes dalles de béton ciré, joints sombres, traces d'usure. */
+export function prisonFloorTexture(): THREE.CanvasTexture {
+  return canvasTexture('prison-floor', 256, 256, (ctx) => {
+    const r = rng(71);
+    ctx.fillStyle = '#b4b9bf';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#a7adb4';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(128, 128, 128, 128);
+    for (let i = 0; i < 700; i++) {
+      const v = 150 + Math.floor(r() * 50);
+      ctx.fillStyle = `rgba(${v},${v + 3},${v + 8},0.5)`;
+      ctx.fillRect(r() * 256, r() * 256, 2, 2);
+    }
+    ctx.strokeStyle = '#7d848d';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(1.5, 1.5, 253, 253);
+    ctx.beginPath();
+    ctx.moveTo(128, 0);
+    ctx.lineTo(128, 256);
+    ctx.moveTo(0, 128);
+    ctx.lineTo(256, 128);
+    ctx.stroke();
+  });
+}
+
+/** Grillage (losanges) sur fond transparent : à utiliser avec alphaTest. */
+export function chainLinkTexture(): THREE.CanvasTexture {
+  return canvasTexture('chain-link', 64, 64, (ctx) => {
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const o of [-64, 0, 64]) {
+      ctx.moveTo(o, 0);
+      ctx.lineTo(o + 64, 64);
+      ctx.moveTo(o + 64, 0);
+      ctx.lineTo(o, 64);
+    }
+    ctx.stroke();
+  });
+}
+
 /** Marquages au sol (décalques). */
 export function decalTexture(type: string): THREE.CanvasTexture {
   return canvasTexture(`decal-${type}`, 256, 256, (ctx) => {
@@ -624,6 +667,37 @@ export function decalTexture(type: string): THREE.CanvasTexture {
           ctx.fill();
         }
         break;
+      case 'court': {
+        // Terrain de basket de la cour (long selon X) : fond vert, raquettes ocre, lignes blanches.
+        ctx.fillStyle = '#4f7f6c';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 500; i++) {
+          ctx.fillStyle = r() < 0.5 ? 'rgba(40,70,58,0.35)' : 'rgba(140,180,160,0.25)';
+          ctx.fillRect(r() * 256, r() * 256, 2, 2);
+        }
+        ctx.fillStyle = '#c8794a';
+        ctx.fillRect(8, 98, 50, 60);
+        ctx.fillRect(198, 98, 50, 60);
+        ctx.strokeStyle = '#f8f9fa';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(8, 8, 240, 240);
+        ctx.beginPath();
+        ctx.moveTo(128, 8);
+        ctx.lineTo(128, 248);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(128, 128, 30, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeRect(8, 98, 50, 60);
+        ctx.strokeRect(198, 98, 50, 60);
+        ctx.beginPath();
+        ctx.arc(8, 128, 92, -Math.PI / 2, Math.PI / 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(248, 128, 92, Math.PI / 2, (Math.PI * 3) / 2);
+        ctx.stroke();
+        break;
+      }
       case 'sand':
       default:
         ctx.fillStyle = '#e2b97a';

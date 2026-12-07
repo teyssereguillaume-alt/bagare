@@ -2,7 +2,7 @@
  * Construction visuelle des arènes à partir des définitions partagées.
  * Les éléments statiques sont fusionnés par matériau (peu d'appels de rendu).
  *
- * Chaque arène a un `style` (usine, ville, espace, désert) qui choisit les
+ * Chaque arène a un `style` (usine, ville, espace, désert, prison) qui choisit les
  * textures, le ciel et les décors lointains. La géométrie de collision vient
  * toujours de shared/maps : ce qui est dessiné correspond à ce qui bloque.
  */
@@ -13,6 +13,7 @@ import type { DisguiseDef } from '@shared/sim/disguise';
 import {
   asphaltTexture,
   beltTexture,
+  chainLinkTexture,
   brickTexture,
   concreteTexture,
   corrugatedTexture,
@@ -27,12 +28,14 @@ import {
   metalPanelTexture,
   outlineMaterial,
   plankTexture,
+  prisonFloorTexture,
   rockTexture,
   sandTexture,
   stepsTexture,
   stripeTexture,
   textTexture,
   toon,
+  toonGradient,
   woodTexture,
 } from './Materials';
 
@@ -200,6 +203,22 @@ function kitFor(style: MapStyle): StyleKit {
         pillar: (c, h) => (h > 3 ? brick(c ?? 0xe9c46a) : toon(c ?? 0xb07d4f)),
         rail: toon(0x8a5a32),
       };
+    case 'prison':
+      return {
+        floor: toon(0xffffff, { map: prisonFloorTexture() }),
+        floorTile: 4,
+        // Parpaings peints (couleur de la boîte).
+        wall: brick,
+        platform: () => toon(0xffffff, { map: grateTexture() }),
+        platformTile: 2,
+        platformEdge: toon(0x3d4a5c),
+        ramp: () => toon(0xc8cdd4, { map: stepsTexture() }),
+        rampTile: 0.8,
+        // Cartons
+        crate: () => toon(0xe0b77c, { map: woodTexture() }),
+        pillar: (c) => toon(c ?? 0xc2c6cc, { map: concreteTexture() }),
+        rail: toon(0x3d4a5c),
+      };
     case 'factory':
     default:
       return {
@@ -254,10 +273,12 @@ export function buildMap(def: MapDef, quality: Quality): MapVisual {
         const g = worldBox(w, h, d, 4);
         batch.add(g, perimeter ? toon(color, { map: brickTexture() }) : kit.wall(color), mat, perimeter ? 0 : outline);
         g.dispose();
-        // Bande de danger au pied des murs extérieurs
+        // Bande de danger au pied des murs extérieurs (prison : soubassement peint en vert)
         if (perimeter) {
-          const band = worldBox(w + 0.02, 0.8, d + 0.02, 1.6);
-          batch.add(band, hazardMat, T(b.pos[0], 0.4, b.pos[2]));
+          const prison = style === 'prison';
+          const bandH = prison ? 1.6 : 0.8;
+          const band = worldBox(w + 0.02, bandH, d + 0.02, 1.6);
+          batch.add(band, prison ? toon(0x6b8f7d, { map: brickTexture() }) : hazardMat, T(b.pos[0], bandH / 2, b.pos[2]));
           band.dispose();
           const top = worldBox(w + 0.04, 0.5, d + 0.04, 4);
           batch.add(top, darkMetal, T(b.pos[0], h - 0.25, b.pos[2]));
@@ -393,6 +414,15 @@ export function buildMap(def: MapDef, quality: Quality): MapVisual {
       }
       case 'reactor':
         buildReactor(b, batch, group, animated, outline);
+        break;
+      case 'bars':
+        buildBars(b, batch);
+        break;
+      case 'fence':
+        buildFence(b, batch, group);
+        break;
+      case 'tower':
+        buildTower(b, batch, group, animated, outline);
         break;
       case 'console': {
         const g = new THREE.BoxGeometry(w, h, d);
@@ -762,6 +792,144 @@ function buildReactor(b: BoxDef, batch: StaticBatcher, group: THREE.Group, anima
   });
 }
 
+// ---------------------------------------------------------------- Pénitencier
+const steelMat = () => toon(0x4a5568);
+
+/** Barreaux de cellule : barres verticales tous les 16 cm, trois traverses plates. */
+function buildBars(b: BoxDef, batch: StaticBatcher): void {
+  const [w, h, d] = b.size;
+  const alongZ = d > w;
+  const len = alongZ ? d : w;
+  const [x, y, z] = b.pos;
+  const n = Math.max(2, Math.round(len / 0.16));
+  const bar = new THREE.BoxGeometry(0.05, h, 0.05);
+  for (let i = 0; i <= n; i++) {
+    const t = -len / 2 + (len * i) / n;
+    batch.add(bar, steelMat(), alongZ ? T(x, y, z + t) : T(x + t, y, z));
+  }
+  bar.dispose();
+  const flat = alongZ ? new THREE.BoxGeometry(0.09, 0.09, len) : new THREE.BoxGeometry(len, 0.09, 0.09);
+  for (const fy of [-h / 2 + 0.05, 0, h / 2 - 0.05]) batch.add(flat, steelMat(), T(x, y + fy, z));
+  flat.dispose();
+}
+
+let chainMat: THREE.MeshToonMaterial | null = null;
+/** Grillage de la cour : poteaux, lisses, toile en losanges (transparente) et barbelés. */
+function buildFence(b: BoxDef, batch: StaticBatcher, group: THREE.Group): void {
+  const [w, h, d] = b.size;
+  const alongZ = d > w;
+  const len = alongZ ? d : w;
+  const [x, y, z] = b.pos;
+  const at = (t: number, yy: number) => (alongZ ? T(x, yy, z + t) : T(x + t, yy, z));
+  const post = new THREE.CylinderGeometry(0.06, 0.06, h + 0.5, 8);
+  const n = Math.max(1, Math.ceil(len / 2.6));
+  for (let i = 0; i <= n; i++) batch.add(post, steelMat(), at(-len / 2 + (len * i) / n, y + 0.25));
+  post.dispose();
+  const railGeo = new THREE.CylinderGeometry(0.035, 0.035, len, 6);
+  if (alongZ) railGeo.rotateX(Math.PI / 2);
+  else railGeo.rotateZ(Math.PI / 2);
+  for (const ry of [y - h / 2 + 0.08, y + h / 2 - 0.05]) batch.add(railGeo, steelMat(), T(x, ry, z));
+  railGeo.dispose();
+  // Barbelés : spirale suggérée par des anneaux perpendiculaires au grillage.
+  const coil = new THREE.TorusGeometry(0.2, 0.014, 4, 12);
+  if (!alongZ) coil.rotateY(Math.PI / 2);
+  const coils = Math.round(len / 0.3);
+  for (let i = 0; i <= coils; i++) batch.add(coil, toon(0x8d99ae), at(-len / 2 + (len * i) / coils, y + h / 2 + 0.25));
+  coil.dispose();
+  // Toile : maillage transparent, sans ombre portée (sinon elle ferait un rideau d'ombre).
+  chainMat ??= new THREE.MeshToonMaterial({
+    color: 0xc0c7d1,
+    gradientMap: toonGradient(),
+    map: chainLinkTexture(),
+    alphaTest: 0.5,
+    side: THREE.DoubleSide,
+  });
+  const meshH = h - 0.12;
+  const plane = new THREE.PlaneGeometry(len, meshH);
+  const uv = plane.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * len) / 0.35, (uv.getY(i) * meshH) / 0.35);
+  if (alongZ) plane.rotateY(Math.PI / 2);
+  const mesh = new THREE.Mesh(plane, chainMat);
+  mesh.position.set(x, y, z);
+  mesh.name = 'fence-mesh';
+  group.add(mesh);
+}
+
+/** Mirador : fût de béton, échelle, cabine vitrée, toit et projecteur qui balaie la cour. */
+function buildTower(b: BoxDef, batch: StaticBatcher, group: THREE.Group, animated: Animator[], outline: number): void {
+  const [w, h, d] = b.size;
+  const [x, y, z] = b.pos;
+  const k = w / 3;
+  const top = y + h / 2;
+  const concrete = toon(0xb9bec6, { map: concreteTexture() });
+  const base = worldBox(w, h, d, 2);
+  batch.add(base, concrete, boxMatrix(b), outline);
+  base.dispose();
+  // Échelle sur une face (décor)
+  const rung = new THREE.BoxGeometry(0.6 * k, 0.05, 0.05);
+  const side = new THREE.BoxGeometry(0.06, h, 0.06);
+  for (const s of [-1, 1]) batch.add(side, steelMat(), T(x + s * 0.3 * k, y, z + d / 2 + 0.12));
+  for (let ry = 0.35; ry < h; ry += 0.35) batch.add(rung, steelMat(), T(x, ry, z + d / 2 + 0.12));
+  rung.dispose();
+  side.dispose();
+  // Plancher de la cabine, murets, montants, vitres, toit
+  const cw = 4.2 * k;
+  const floor = worldBox(cw + 0.4 * k, 0.25 * k, cw + 0.4 * k, 2);
+  batch.add(floor, concrete, T(x, top + 0.12 * k, z), outline);
+  floor.dispose();
+  const lowH = 0.9 * k;
+  const winH = 1.1 * k;
+  const wallMat = toon(0xc9c4b8, { map: brickTexture() });
+  for (const s of [-1, 1]) {
+    const wx = worldBox(cw, lowH, 0.15 * k, 2);
+    batch.add(wx, wallMat, T(x, top + 0.25 * k + lowH / 2, z + (s * cw) / 2), outline);
+    wx.dispose();
+    const wz = worldBox(0.15 * k, lowH, cw, 2);
+    batch.add(wz, wallMat, T(x + (s * cw) / 2, top + 0.25 * k + lowH / 2, z), outline);
+    wz.dispose();
+  }
+  const glassY = top + 0.25 * k + lowH + winH / 2;
+  const glass = toon(0xbfe3ff, { emissive: 0x2d4f66 });
+  for (const s of [-1, 1]) {
+    const gx = new THREE.BoxGeometry(cw - 0.2, winH, 0.05);
+    batch.add(gx, glass, T(x, glassY, z + (s * cw) / 2));
+    gx.dispose();
+    const gz = new THREE.BoxGeometry(0.05, winH, cw - 0.2);
+    batch.add(gz, glass, T(x + (s * cw) / 2, glassY, z));
+    gz.dispose();
+  }
+  const postGeo = new THREE.BoxGeometry(0.18 * k, winH, 0.18 * k);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) batch.add(postGeo, steelMat(), T(x + (sx * cw) / 2, glassY, z + (sz * cw) / 2), outline);
+  postGeo.dispose();
+  const roofY = glassY + winH / 2 + 0.15 * k;
+  const roof = new THREE.BoxGeometry(cw + 0.8 * k, 0.3 * k, cw + 0.8 * k);
+  batch.add(roof, toon(0x3d4a5c), T(x, roofY, z), outline);
+  roof.dispose();
+  // Projecteur tournant : boîtier et faisceau translucide dirigé vers la cour
+  const spot = new THREE.Group();
+  spot.position.set(x, roofY + 0.35 * k, z);
+  const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.28 * k, 0.36 * k, 0.6 * k, 12), toon(0x2b2d42));
+  housing.rotation.z = Math.PI / 2;
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.27 * k, 16), new THREE.MeshBasicMaterial({ color: 0xfff6cf }));
+  lens.position.x = 0.31 * k;
+  lens.rotation.y = Math.PI / 2;
+  const beamLen = 9 * k;
+  const beam = new THREE.Mesh(
+    new THREE.ConeGeometry(1.1 * k, beamLen, 20, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.07, depthWrite: false, side: THREE.DoubleSide }),
+  );
+  // Cône : sommet au projecteur, ouvert vers l'extérieur (+x local) et vers le bas.
+  beam.geometry.translate(0, -beamLen / 2, 0);
+  beam.rotation.z = Math.PI / 2 - 0.55;
+  beam.name = 'searchlight-beam';
+  const tilt = beam;
+  spot.add(housing, lens, tilt);
+  group.add(spot);
+  animated.push((_dt, t) => {
+    spot.rotation.y = t * 0.45;
+  });
+}
+
 // ---------------------------------------------------------------- Décalques au sol
 const DECAL_LAYER: Record<DecalDef['type'], number> = {
   road: 0,
@@ -772,6 +940,7 @@ const DECAL_LAYER: Record<DecalDef['type'], number> = {
   helipad: 2,
   water: 3,
   crosswalk: 3,
+  court: 1,
 };
 const DECAL_TILE: Record<DecalDef['type'], [number, number] | null> = {
   road: [8, 0], // 0 : toute la largeur
@@ -782,6 +951,7 @@ const DECAL_TILE: Record<DecalDef['type'], [number, number] | null> = {
   helipad: null, // une seule fois
   stripes: [2, 2],
   sand: [3, 3],
+  court: null, // un seul terrain
 };
 const decalMats = new Map<string, THREE.MeshToonMaterial>();
 
@@ -904,6 +1074,55 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
       sun.lookAt(0, 0, 0);
       group.add(sun);
       addClouds(group, animated, 5, 0xfff8ec, k);
+      break;
+    }
+    case 'prison': {
+      // Plafond de béton au ras des murs, percé au-dessus de la cour (décalque « court »).
+      const court = def.decals.find((d) => d.type === 'court');
+      const yx = (court?.size[0] ?? 18 * k) / 2;
+      const yz = (court?.size[1] ?? 14 * k) / 2;
+      const wallH = Math.max(...def.boxes.filter((b) => b.kind === 'wall').map((b) => b.pos[1] + b.size[1] / 2));
+      const th = 0.8 * k;
+      const ceilY = wallH + th / 2;
+      const m = 1 * k;
+      const slabMat = toon(0xd5d8dc, { map: concreteTexture() });
+      const slab = (cx: number, cz: number, w: number, d: number) => {
+        const geo = worldBox(w, th, d, 3);
+        const mesh = new THREE.Mesh(geo, slabMat);
+        mesh.position.set(cx, ceilY, cz);
+        // Pas d'ombre portée : le soleil éclaire la cour, l'intérieur reste lisible.
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.name = 'prison-ceiling';
+        group.add(mesh);
+        disposables.push(geo);
+      };
+      const full = hx * 2 + 2 * m;
+      slab(0, -(hz + m + yz) / 2, full, hz + m - yz);
+      slab(0, (hz + m + yz) / 2, full, hz + m - yz);
+      slab(-(hx + m + yx) / 2, 0, hx + m - yx, yz * 2);
+      slab((hx + m + yx) / 2, 0, hx + m - yx, yz * 2);
+      // Poutres sous le plafond (nord-sud) et rebord autour de l'ouverture
+      const beamGeo = new THREE.BoxGeometry(0.5 * k, 0.6 * k, hz * 2);
+      const beamMat = toon(0x8d99ae);
+      for (let x = -hx + 6 * k; x < hx - 2 * k; x += 6 * k) {
+        if (Math.abs(x) < yx + 0.5 * k) continue;
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.set(x, wallH - 0.3 * k, 0);
+        beam.castShadow = false;
+        group.add(beam);
+      }
+      disposables.push(beamGeo);
+      const rimMat = toon(0x3d4a5c);
+      for (const s of [-1, 1]) {
+        const rx = new THREE.Mesh(new THREE.BoxGeometry(yx * 2 + 0.6 * k, 0.5 * k, 0.3 * k), rimMat);
+        rx.position.set(0, ceilY + th / 2 + 0.25 * k, s * (yz + 0.15 * k));
+        const rz = new THREE.Mesh(new THREE.BoxGeometry(0.3 * k, 0.5 * k, yz * 2), rimMat);
+        rz.position.set(s * (yx + 0.15 * k), ceilY + th / 2 + 0.25 * k, 0);
+        group.add(rx, rz);
+        disposables.push(rx.geometry, rz.geometry);
+      }
+      addClouds(group, animated, 6, 0xffffff, k);
       break;
     }
   }
@@ -1185,6 +1404,84 @@ function buildProp(p: PropDef, group: THREE.Group, batch: StaticBatcher, animate
       plane.position.set(p.pos[0] + off.x, p.pos[1] + off.y, p.pos[2] + off.z);
       plane.rotation.y = p.rotY ?? 0;
       group.add(plane);
+      break;
+    }
+    // ---------------------------------------------------------------- Pénitencier
+    case 'bunk': {
+      // Lit superposé (0,95 × 2,1 m, 1,8 m de haut), le long de l'axe z
+      const steel = toon(0x6c7a89);
+      for (const sx of [-0.42, 0.42]) for (const sz of [-1, 1]) put(box, steel, sx, 0.9, sz, 0.05, 1.8, 0.05);
+      for (const y of [0.4, 1.3]) {
+        put(box, steel, 0, y, 0, 0.9, 0.06, 2.05);
+        put(box, toon(0xe9ecef), 0, y + 0.1, 0, 0.82, 0.14, 1.95); // matelas
+        put(box, toon(0x5a7d9a), 0, y + 0.13, 0.25, 0.84, 0.12, 1.3, 0); // couverture
+        put(box, toon(0xffffff), 0, y + 0.2, -0.8, 0.5, 0.1, 0.3, 0); // oreiller
+      }
+      for (let y = 0.6; y < 1.3; y += 0.25) put(box, steel, 0.42, y, 1.02, 0.05, 0.04, 0.04, 0); // barreaux d'échelle
+      break;
+    }
+    case 'toilet': {
+      // Cuvette inox d'une seule pièce, réservoir contre le mur (côté -z)
+      const inox = toon(0xc9d1d9);
+      put(box, inox, 0, 0.2, 0, 0.42, 0.4, 0.5);
+      put(cyl, inox, 0, 0.42, 0.06, 0.22, 0.06, 0.24);
+      put(cyl, toon(0x1d1b3a), 0, 0.452, 0.06, 0.15, 0.01, 0.17, 0);
+      put(box, inox, 0, 0.6, -0.26, 0.46, 0.4, 0.18);
+      break;
+    }
+    case 'hoop': {
+      // Panier de basket : poteau, potence vers +z (la cour), planche et cercle
+      const pole = toon(0x3d4a5c);
+      put(cyl, pole, 0, 1.6, 0, 0.1, 3.2, 0.1);
+      put(box, pole, 0, 3.2, 0.3, 0.1, 0.1, 0.6);
+      put(box, toon(0xffffff), 0, 3.35, 0.62, 1.8, 1.05, 0.05);
+      put(box, toon(0xef476f), 0, 3.2, 0.65, 0.6, 0.45, 0.01, 0);
+      const ring = new THREE.TorusGeometry(0.23, 0.02, 6, 20);
+      ring.rotateX(Math.PI / 2);
+      put(ring, toon(0xff6b35), 0, 3.0, 0.9, 1, 1, 1, 0);
+      ring.dispose();
+      const net = new THREE.CylinderGeometry(0.23, 0.15, 0.4, 12, 1, true);
+      put(net, new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }), 0, 2.8, 0.9, 1, 1, 1, 0);
+      net.dispose();
+      break;
+    }
+    case 'weights': {
+      // Banc de développé couché : banc, montants, barre et disques (1,7 × 0,7 m)
+      const metal = toon(0x2b2d42);
+      put(box, toon(0xd62828), -0.1, 0.45, 0, 1.1, 0.12, 0.32); // assise
+      for (const sx of [-0.55, 0.35]) put(box, metal, sx, 0.2, 0, 0.06, 0.4, 0.28);
+      for (const sz of [-0.28, 0.28]) put(box, metal, 0.55, 0.45, sz, 0.06, 0.9, 0.06);
+      const bar = new THREE.CylinderGeometry(0.02, 0.02, 0.8, 8);
+      bar.rotateX(Math.PI / 2);
+      put(bar, toon(0xc9d1d9), 0.55, 0.86, 0, 1, 1, 1, 0);
+      bar.dispose();
+      const plate = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16);
+      plate.rotateX(Math.PI / 2);
+      for (const sz of [-0.33, 0.33]) put(plate, metal, 0.55, 0.86, sz);
+      plate.dispose();
+      // Haltères posés au sol
+      put(box, metal, -0.7, 0.08, 0.2, 0.3, 0.08, 0.08, 0);
+      put(box, metal, -0.7, 0.08, -0.2, 0.3, 0.08, 0.08, 0);
+      break;
+    }
+    case 'laundry': {
+      // Chariot de linge : bac en toile sur roulettes, linge qui dépasse
+      put(box, toon(0x5a7d9a), 0, 0.68, 0, 1.36, 0.85, 0.86);
+      put(box, toon(0x3d4a5c), 0, 0.24, 0, 1.4, 0.06, 0.9);
+      for (const sx of [-0.6, 0.6]) for (const sz of [-0.36, 0.36]) put(sphere, toon(0x1d1b3a), sx, 0.1, sz, 0.1, 0.1, 0.1, 0);
+      const linen = [0xffffff, 0xf4a261, 0xffffff, 0xe9ecef, 0xffd166];
+      linen.forEach((c, i) => put(sphere, toon(c), -0.45 + i * 0.22, 1.12 + (i % 2) * 0.06, (i % 3) * 0.15 - 0.15, 0.24, 0.12, 0.2, 0));
+      break;
+    }
+    case 'camera': {
+      // Caméra de surveillance fixée au mur (côté -z), objectif vers +z ; voyant rouge
+      const body = toon(0xe9ecef);
+      put(box, toon(0x3d4a5c), 0, 0.25, -0.2, 0.1, 0.5, 0.1, 0);
+      put(box, toon(0x3d4a5c), 0, 0.05, -0.1, 0.08, 0.08, 0.3, 0);
+      put(box, body, 0, 0, 0.15, 0.22, 0.22, 0.5);
+      put(box, body, 0, 0.13, 0.2, 0.3, 0.03, 0.62, 0);
+      put(cyl, toon(0x1d1b3a), 0, 0, 0.42, 0.08, 0.04, 0.08, 0);
+      put(sphere, new THREE.MeshBasicMaterial({ color: 0xff2a2a }), 0.08, 0.08, 0.41, 0.025, 0.025, 0.025, 0);
       break;
     }
     // ---------------------------------------------------------------- Désert

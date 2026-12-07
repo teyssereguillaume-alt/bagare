@@ -26,7 +26,14 @@ export type BoxKind =
   | 'reactor'
   | 'console'
   // Arène désertique
-  | 'rock';
+  | 'rock'
+  // Pénitencier
+  /** Barreaux de cellule : arrêtent les déplacements, pas les balles ni la vue. */
+  | 'bars'
+  /** Grillage de la cour : arrêtent les déplacements, pas les balles ni la vue. */
+  | 'fence'
+  /** Mirador (fût de béton ; cabine et projecteur dessinés par le client). */
+  | 'tower';
 
 export interface BoxDef {
   /** Centre de la boîte. */
@@ -42,7 +49,7 @@ export interface BoxDef {
 }
 
 /** Marquage au sol purement visuel (route, passage piéton, eau…). */
-export type DecalType = 'road' | 'crosswalk' | 'sidewalk' | 'grass' | 'water' | 'helipad' | 'stripes' | 'sand';
+export type DecalType = 'road' | 'crosswalk' | 'sidewalk' | 'grass' | 'water' | 'helipad' | 'stripes' | 'sand' | 'court';
 
 export interface DecalDef {
   type: DecalType;
@@ -53,7 +60,7 @@ export interface DecalDef {
 }
 
 /** Habillage visuel général d'une arène (textures, ciel, toit). */
-export type MapStyle = 'factory' | 'city' | 'space' | 'desert';
+export type MapStyle = 'factory' | 'city' | 'space' | 'desert' | 'prison';
 
 /** Point de vue des écrans de menu, de salon et de fin de match. */
 export interface Showcase {
@@ -104,7 +111,14 @@ export type PropType =
   | 'cactus'
   | 'palm'
   | 'tent'
-  | 'skull';
+  | 'skull'
+  // Pénitencier
+  | 'bunk'
+  | 'toilet'
+  | 'hoop'
+  | 'weights'
+  | 'laundry'
+  | 'camera';
 
 /** Décor purement visuel (sans collision, ou collision déjà couverte par une boîte). */
 export interface PropDef {

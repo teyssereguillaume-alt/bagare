@@ -16,7 +16,7 @@ import {
   PLAYER_RADIUS,
   SNAP_TO_GROUND,
 } from '../constants/game';
-import type { MapDef } from '../maps/types';
+import type { BoxDef, MapDef } from '../maps/types';
 import type { Mover } from './step';
 
 let initPromise: Promise<void> | null = null;
@@ -33,6 +33,9 @@ export interface RayHit {
   normal: [number, number, number];
 }
 
+/** Boîtes qui n'arrêtent que les déplacements (ni les balles, ni la vue, ni les grenades). */
+const MOVE_ONLY_KINDS: ReadonlySet<BoxDef['kind']> = new Set(['barrier', 'bars', 'fence']);
+
 export class PhysicsWorld {
   readonly world: RAPIER.World;
   private readonly controller: RAPIER.KinematicCharacterController;
@@ -44,7 +47,7 @@ export class PhysicsWorld {
     for (const b of map.boxes) {
       const desc = RAPIER.ColliderDesc.cuboid(b.size[0] / 2, b.size[1] / 2, b.size[2] / 2)
         .setTranslation(b.pos[0], b.pos[1], b.pos[2])
-        .setCollisionGroups(b.kind === 'barrier' ? GROUP_MOVE_ONLY : GROUP_WORLD)
+        .setCollisionGroups(MOVE_ONLY_KINDS.has(b.kind) ? GROUP_MOVE_ONLY : GROUP_WORLD)
         .setFriction(0);
       if (b.rot) {
         const h = b.rot.angle / 2;

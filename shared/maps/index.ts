@@ -6,6 +6,7 @@
  */
 import { DESERT_ARENA } from './desertArena';
 import { MINI_CITY } from './miniCity';
+import { PRISON } from './prison';
 import { SPACE_BASE } from './spaceBase';
 import { TOY_FACTORY } from './toyFactory';
 import { getMode, type ModeId } from '../constants/modes';
@@ -13,7 +14,7 @@ import { huntRange } from './huntRange';
 import type { MapDef } from './types';
 
 /** Arènes jouables, dans l'ordre d'affichage. */
-export const MAP_LIST: readonly MapDef[] = [TOY_FACTORY, MINI_CITY, SPACE_BASE, DESERT_ARENA];
+export const MAP_LIST: readonly MapDef[] = [TOY_FACTORY, MINI_CITY, SPACE_BASE, DESERT_ARENA, PRISON];
 
 export const MAPS: Record<string, MapDef> = Object.fromEntries(MAP_LIST.map((m) => [m.id, m]));
 

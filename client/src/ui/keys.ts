@@ -26,5 +26,7 @@ export const keyLabel = {
   mine: () => (touch ? 'Le bouton MINE' : 'Clic gauche ou G'),
   /** Mode Explosif : la touche G lance une grenade, la mine reste au clic. */
   mineExplosive: () => (touch ? 'Le bouton MINE' : 'Clic gauche'),
+  /** Corps à corps : coup de couteau. */
+  fire: () => (touch ? 'Bouton 🔪' : 'Clic gauche'),
   resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
 };

@@ -3,6 +3,7 @@
  * l'arène, bouton PRÊT.
  */
 import { CLASSES, classAllowed, effectiveClass, getClass, type ClassId } from '@shared/constants/classes';
+import { KNIFE } from '@shared/constants/knife';
 import { EXPLOSIVE, MINE } from '@shared/constants/trapper';
 import { GRENADE } from '@shared/constants/game';
 import { keyLabel } from './keys';
@@ -213,10 +214,16 @@ export class Lobby {
             : h('span', { class: 'badge' }, 'PAS PRÊT'),
       );
     };
+    // Mode lié à une arène (Corps à corps : le pénitencier) : les autres arènes sont grisées.
+    const fixedMap = getMode(s.mode).map;
     for (const [id, card] of this.mapCards) {
       const on = id === s.mapId;
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
+      const off = !!fixedMap && id !== fixedMap;
+      card.classList.toggle('locked', off);
+      card.disabled = off;
+      card.title = off ? `Le mode « ${getMode(s.mode).name} » se joue dans l’arène imposée` : '';
     }
     const members = SLOTS.filter((i) => s.players[i]);
     const count = members.length;
@@ -255,7 +262,9 @@ export class Lobby {
           ? 'Mode Explosif : tout le monde joue le piégeur'
           : `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}`;
     }
-    if (mode.explosive) {
+    if (mode.knife) {
+      this.gearNote.textContent = `Corps à corps : couteau seulement, dans le pénitencier (arène imposée). ${keyLabel.fire()} : coup de couteau (portée ${fr(KNIFE.range)} m, ${fr(KNIFE.cooldown)} s entre deux coups) ; ${Math.ceil(100 / KNIFE.damage)} coups éliminent, un seul dans le dos. Pas de grenade ; les trousses de soin restent. Atouts de classe permis, sauf le piégeur (il n’a pas de couteau) : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.`;
+    } else if (mode.explosive) {
       this.gearNote.textContent = `Mode Explosif : tout le monde joue le piégeur, sans arme. ${keyLabel.mineExplosive()} pose une mine (sans limite, au sol ou sur un mur) ; ${keyLabel.grenade()} lance une grenade, à volonté (${fr(EXPLOSIVE.grenadeDelay)} s entre deux lancers). Les mines s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m (toi compris) et disparaissent à chaque manche. Atout ${keyLabel.ability()} : Détonation de toutes tes mines.`;
     } else if (myCls === 'trapper' && !classAllowed(mode, 'trapper') && !mode.hunt && !mode.hideSeek) {
       this.gearNote.textContent = `Le piégeur n’a pas d’arme : dans ce mode (arme imposée), tu joueras la classe ${getClass(effectiveClass(mode, 'trapper')).name}. ${this.gearNote.textContent}`;
@@ -290,7 +299,7 @@ export class Lobby {
   }
 }
 
-const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈', explosive: '💥' };
+const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈', explosive: '💥', knife: '🔪' };
 
 const CLASS_ICON: Record<ClassId, string> = { stealth: '👻', support: '📡', action: '🛡️', trapper: '🧨' };
 

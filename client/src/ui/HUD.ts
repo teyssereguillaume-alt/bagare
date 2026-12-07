@@ -5,6 +5,7 @@
 import { getClass, type ClassId } from '@shared/constants/classes';
 import { GRENADE, MAX_HEALTH } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
+import { KNIFE } from '@shared/constants/knife';
 import { MINE } from '@shared/constants/trapper';
 import { WEAPONS } from '@shared/constants/weapons';
 import { SLOTS, type KillFeedEvent, type RoomStateDTO } from '@shared/types/protocol';
@@ -30,6 +31,8 @@ export interface HudFrame {
   gear: HudGear | null;
   /** Piégeur : mines posées (à la place des munitions), null sinon. */
   mines?: { placed: number; max: number } | null;
+  /** Corps à corps : couteau seul (ni munitions, ni armes, ni grenade). */
+  knife?: boolean;
   /** Boutons tactiles à afficher (null hors mode tactile). */
   touch?: TouchButtons | null;
 }
@@ -45,6 +48,8 @@ export interface HudGear {
   grenadeCd: number;
   /** Mode Explosif : grenades à volonté (piégeur compris). */
   unlimited?: boolean;
+  /** Pas de grenade dans ce mode (Corps à corps). */
+  none?: boolean;
 }
 
 interface ScoreBoxEls {
@@ -353,7 +358,13 @@ export class HUD {
     const w = WEAPONS[f.weapon]!;
     const mag = f.mag[f.weapon] ?? 0;
     this.el.classList.toggle('trapper', !!f.mines);
-    if (f.mines) {
+    this.el.classList.toggle('knife', !!f.knife);
+    if (f.knife) {
+      this.mag.textContent = '🔪';
+      this.mag.classList.remove('low');
+      this.res.textContent = '';
+      this.wname.textContent = KNIFE.name.toUpperCase();
+    } else if (f.mines) {
       this.mag.textContent = String(f.mines.placed);
       this.mag.classList.remove('low');
       this.res.textContent = Number.isFinite(f.mines.max) ? `/ ${f.mines.max}` : '/ ∞';
@@ -391,7 +402,7 @@ export class HUD {
   private updateGear(g: HudGear | null, alive: boolean): void {
     this.ability.classList.toggle('hidden', !g);
     // Le piégeur n'a pas de grenade (sauf en mode Explosif).
-    this.grenade.classList.toggle('hidden', !g || (g.cls === 'trapper' && !g.unlimited));
+    this.grenade.classList.toggle('hidden', !g || !!g.none || (g.cls === 'trapper' && !g.unlimited));
     if (!g) {
       this.gearKey = '';
       return;
@@ -539,12 +550,15 @@ export class HUD {
   }
 
   feed(ev: KillFeedEvent, names: readonly string[]): void {
-    const wp = ev.weapon === GRENADE.weaponId ? GRENADE.name : ev.weapon === MINE.weaponId ? MINE.name : (WEAPONS[ev.weapon]?.name ?? '');
+    const knife = ev.weapon === KNIFE.weaponId;
+    const wp = knife ? KNIFE.name : ev.weapon === GRENADE.weaponId ? GRENADE.name : ev.weapon === MINE.weaponId ? MINE.name : (WEAPONS[ev.weapon]?.name ?? '');
+    // Couteau : le drapeau « tête » signale un coup dans le dos.
+    const special = ev.headshot ? (knife ? ' • DANS LE DOS' : ' • TÊTE') : '';
     const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim] ?? '?');
     const row =
       ev.killer === null || ev.killer === ev.victim
         ? h('div', { class: 'kf' }, victim, h('span', { class: 'wp' }, 's’est auto-éliminé'))
-        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer] ?? '?'), h('span', { class: 'wp' }, `[${wp}${ev.headshot ? ' • TÊTE' : ''}]`), victim);
+        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer] ?? '?'), h('span', { class: 'wp' }, `[${wp}${special}]`), victim);
     this.killfeed.prepend(row);
     while (this.killfeed.children.length > 4) this.killfeed.lastElementChild?.remove();
     setTimeout(() => row.remove(), 6000);

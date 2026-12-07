@@ -111,6 +111,32 @@ describe('apparitions aléatoires : comportement', () => {
     }
   });
 
+  it('l’instantané transmet l’orientation de départ au client, même après ses entrées', () => {
+    const arena = arenaFor('prison', 2, 4, 'deathmatch');
+    arena.resetForRound(0, false);
+    const [a] = arena.inGame;
+    const spawnYaw = a!.sim.yaw;
+    const first = arena.snapshot(a!.slot, 10_000).sp!;
+    expect(first[1]).toBe(spawnYaw);
+    // Le client envoie encore l'ancienne orientation de sa caméra : le serveur la suit…
+    arena.queueInputs(a!.slot, [{ s: 0, k: 0, y: spawnYaw + 2, p: 0, w: 1 }]);
+    arena.tick(10_020, 20);
+    expect(a!.sim.yaw).not.toBeCloseTo(spawnYaw);
+    // …mais l'instantané garde l'orientation d'apparition, sous le même numéro.
+    expect(arena.snapshot(a!.slot, 10_040).sp).toEqual(first);
+    // Nouvelle manche, puis réapparition : nouveau numéro à chaque fois.
+    arena.resetForRound(1, false);
+    const second = arena.snapshot(a!.slot, 10_060).sp!;
+    expect(second[0]).toBe(first[0] + 1);
+    a!.sim.alive = false;
+    arena.respawn(a!.slot);
+    const third = arena.snapshot(a!.slot, 10_080).sp!;
+    expect(third[0]).toBe(second[0] + 1);
+    expect(third[1]).toBe(a!.sim.yaw);
+    // Les autres joueurs ne reçoivent pas l'orientation de départ d'autrui.
+    expect(arena.snapshot(null, 10_080).sp).toBeUndefined();
+  });
+
   it('les joueurs apparaissent au sol et peuvent bouger tout de suite', () => {
     const arena = arenaFor('toy-factory', MAX_PLAYERS, 11);
     arena.resetForRound(0, false);

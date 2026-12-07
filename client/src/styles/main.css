@@ -424,7 +424,7 @@ body {
 }
 .map-picker {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -471,6 +471,9 @@ body {
 }
 .style-desert .map-swatch {
   background: linear-gradient(160deg, #7ec8e3 0 35%, #c8794a 35% 55%, #e9c48a 55%);
+}
+.style-prison .map-swatch {
+  background: repeating-linear-gradient(90deg, #3d4a5c 0 3px, transparent 3px 12px), linear-gradient(160deg, #9fb4c7 0 30%, #c9c4b8 30% 62%, #8d96a3 62%);
 }
 .map-name {
   font-family: var(--font-title);
@@ -521,6 +524,7 @@ body {
   outline: 4px dashed var(--ink);
   outline-offset: 3px;
 }
+.map-card.locked,
 .mode-card.locked {
   opacity: 0.4;
   filter: grayscale(0.8);
@@ -1989,8 +1993,13 @@ p.small {
 /* ------------------------------------------------------------ Mode Chasse */
 /* Piégeur : pas d'arme (mines posées à la place des munitions). */
 .hud.trapper .weapon-slots,
-.hud.trapper .reload-ring {
+.hud.trapper .reload-ring,
+.hud.knife .weapon-slots,
+.hud.knife .reload-ring {
   display: none;
+}
+.t-btn.fire.knife {
+  background: rgba(141, 153, 174, 0.94);
 }
 .t-btn.fire.mine {
   background: rgba(224, 168, 0, 0.94);

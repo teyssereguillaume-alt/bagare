@@ -295,6 +295,7 @@ async function boot(): Promise<void> {
   socket.socket.on('hunt', (e) => game?.onHunt(e));
   socket.socket.on('hint', (e) => game?.onHint(e));
   socket.socket.on('flash', (e) => game?.onFlash(e));
+  socket.socket.on('slash', (e) => game?.onSlash(e));
 
   // Synchronisation d'horloge
   window.setInterval(() => {

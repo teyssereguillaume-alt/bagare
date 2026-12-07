@@ -212,6 +212,11 @@ export interface Snapshot {
   zone: ZoneSnap | null;
   /** Heure serveur de réapparition du destinataire (0 : vivant ou pas de réapparition). */
   ra: number;
+  /**
+   * Dernière apparition du destinataire : [numéro, orientation choisie par le
+   * serveur (vers le côté dégagé)]. Le client tourne la caméra quand le numéro change.
+   */
+  sp?: [number, number];
   /** Mode Chasse (null dans les autres modes). */
   hunt: HuntSnap | null;
   /** Cache-cache (null dans les autres modes). */
@@ -238,6 +243,15 @@ export interface HideSeekSnap {
   /** Aveuglement du chercheur : temps restant et durée totale (s réelles ; 0 : pas aveuglé). */
   bl: number;
   bd: number;
+}
+
+/** Corps à corps : un joueur a donné un coup de couteau (son et geste chez les autres). */
+export interface SlashEvent {
+  by: PlayerSlot;
+  /** Le coup a-t-il touché quelqu'un ? */
+  hit: boolean;
+  /** Coup dans le dos (élimination). */
+  backstab: boolean;
 }
 
 /** Cache-cache : une flashbang vient d'éclater. */
@@ -416,4 +430,5 @@ export interface ServerToClientEvents {
   hunt: (ev: HuntEvent) => void;
   hint: (ev: HintEvent) => void;
   flash: (ev: FlashEvent) => void;
+  slash: (ev: SlashEvent) => void;
 }

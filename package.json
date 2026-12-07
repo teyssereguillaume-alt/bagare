@@ -26,6 +26,7 @@
     "test:mobile": "tsx --tsconfig tests/tsconfig.json scripts/e2e-mobile.ts",
     "test:trapper": "tsx --tsconfig tests/tsconfig.json scripts/e2e-trapper.ts",
     "test:explosive": "tsx --tsconfig tests/tsconfig.json scripts/e2e-explosive.ts",
+    "test:knife": "tsx --tsconfig tests/tsconfig.json scripts/e2e-knife.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

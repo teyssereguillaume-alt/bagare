@@ -93,8 +93,8 @@ function setup(mode: ModeId, mapId = 'toy-factory') {
 }
 
 describe('choix du mode', () => {
-  it('huit modes définis, cohérents', () => {
-    expect(MODES.map((m) => m.id)).toEqual(['classic', 'deathmatch', 'koth', 'gungame', 'snipers', 'hunt', 'hideseek', 'explosive']);
+  it('neuf modes définis, cohérents', () => {
+    expect(MODES.map((m) => m.id)).toEqual(['classic', 'deathmatch', 'koth', 'gungame', 'snipers', 'hunt', 'hideseek', 'explosive', 'knife']);
     for (const m of MODES) {
       expect(m.target).toBeGreaterThan(0);
       expect(m.duration).toBeGreaterThan(0);

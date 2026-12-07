@@ -242,7 +242,7 @@ try {
   // ------------------------------------------------------------ Manche 2 : rôles échangés
   await startRound(2);
   const [ja, jb] = [await info(A), await info(B)];
-  check('Manche 2 : A se cache (déguisé, 3ᵉ personne), B a les yeux bandés', ja.thirdPerson === true && pa.sim.stance === STANCE.prop && jb.blindfold === true && hs().seeker === 1);
+  check('Manche 2 : A se cache (déguisé, 3ᵉ personne), B a les yeux bandés', ja.thirdPerson === true && pa.sim.stance === STANCE.prop && jb.blindfold === true && hs().seeker === 1, JSON.stringify({ thirdPerson: ja.thirdPerson, stance: pa.sim.stance, blindfold: jb.blindfold, seeker: hs().seeker, phase: room.phase }));
   room.phaseEndsAt = 1;
   await until(() => hs().step === 'seek', 3000);
   room.phaseEndsAt = 1; // 3 minutes écoulées

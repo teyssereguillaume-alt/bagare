@@ -16,6 +16,7 @@ import {
 } from '@shared/constants/game';
 import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, STANCE, type HuntPart } from '@shared/constants/hunt';
+import { KNIFE, KNIFE_WEAPON } from '@shared/constants/knife';
 import { EXPLOSIVE, MINE, NO_WEAPON } from '@shared/constants/trapper';
 import { WEAPONS, effectiveSpread } from '@shared/constants/weapons';
 import { DEFAULT_MODE, ZONE, getMode, startWeapon, type ModeConfig } from '@shared/constants/modes';
@@ -23,6 +24,7 @@ import type { MapDef } from '@shared/maps/types';
 import { distanceToBody, proneSamples, rayPlayer, rayProne, type Vec3 } from '@shared/sim/hitbox';
 import { createHuntWalls, type HuntHole, type HuntWall } from '@shared/sim/huntWall';
 import { disguisesFor, rayDisguise, type DisguiseDef } from '@shared/sim/disguise';
+import { resolveMelee, type MeleeTarget } from '@shared/sim/melee';
 import { PhysicsWorld } from '@shared/sim/physicsWorld';
 import { refillAmmo } from '@shared/sim/state';
 import { aimDirection, stepPlayer } from '@shared/sim/step';
@@ -32,6 +34,7 @@ import {
   type AbilityEvent,
   type ExplosionEvent,
   type FlashEvent,
+  type SlashEvent,
   type HuntSnap,
   type HideSeekSnap,
   type HideSeekStep,
@@ -76,6 +79,8 @@ export interface ArenaEvents {
   huntShot?(r: HuntShotResult): void;
   /** Cache-cache : une flashbang a éclaté. */
   flash?(ev: FlashEvent): void;
+  /** Corps à corps : coup de couteau. */
+  slash?(ev: SlashEvent): void;
 }
 
 export interface HuntShotResult {
@@ -606,13 +611,15 @@ export class Arena {
       s.vx = s.vy = s.vz = 0;
       s.yaw = sp.yaw;
       s.pitch = 0;
+      p.spawnSeq++;
+      p.spawnYaw = sp.yaw;
       s.alive = true;
       s.frozen = true;
       s.aiming = false;
       s.sprinting = false;
       s.grounded = false;
-      // Piégeur : aucune arme (ni tir, ni visée), seulement ses mines.
-      s.lockedWeapon = this.isTrapper(p) ? NO_WEAPON : startWeapon(this.mode);
+      // Piégeur : aucune arme (ni tir, ni visée), seulement ses mines. Corps à corps : couteau seul.
+      s.lockedWeapon = this.isTrapper(p) ? NO_WEAPON : this.mode.knife ? KNIFE_WEAPON : startWeapon(this.mode);
       s.weapon = s.lockedWeapon >= 0 ? s.lockedWeapon : 1;
       s.stance = STANCE.free;
       refillAmmo(s);
@@ -711,6 +718,8 @@ export class Arena {
     s.vx = s.vy = s.vz = 0;
     s.yaw = best.yaw;
     s.pitch = 0;
+    p.spawnSeq++;
+    p.spawnYaw = best.yaw;
     s.alive = true;
     s.frozen = false;
     s.aiming = false;
@@ -856,6 +865,7 @@ export class Arena {
       p.sim.z = before.z;
     }
     if (res.fired) this.fire(p, res.weapon, cmd.s, cmd.rt, nowMs);
+    if (res.slashed && this.mode.knife) this.slash(p, cmd.rt, nowMs);
 
     // Appuis (front montant) : atout et grenade.
     const pressed = cmd.k & ~p.prevKeys;
@@ -1019,6 +1029,43 @@ export class Arena {
     }
   }
 
+  /**
+   * Corps à corps : coup de couteau. Comme pour un tir, les adversaires sont
+   * replacés là où l'attaquant les voyait (compensation de latence, orientation
+   * comprise pour le coup dans le dos) ; un mur entre les deux arrête le coup,
+   * pas les barreaux ni le grillage (ils laissent passer le bras).
+   */
+  private slash(p: ServerPlayer, renderTime: number | undefined, nowMs: number): void {
+    const eye = eyePosition(p.sim);
+    const targets: MeleeTarget[] = [];
+    if (this.damageEnabled) {
+      const latest = this.history.latestTime;
+      const rt =
+        renderTime !== undefined && Number.isFinite(renderTime)
+          ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime))
+          : nowMs;
+      for (const t of this.inGame) {
+        if (t.slot === p.slot || !t.sim.alive) continue;
+        const pos = (rt < latest ? this.history.sample(t.slot, rt) : null) ?? this.pos(t.slot);
+        const yaw = rt < latest ? (this.history.sampleYaw(t.slot, rt) ?? t.sim.yaw) : t.sim.yaw;
+        targets.push({ slot: t.slot, pos, yaw });
+      }
+    }
+    const hit = resolveMelee(eye, aimDirection(p.sim.yaw, p.sim.pitch) as Vec3, this.pos(p.slot), targets, (a, b) => this.physics.lineOfSight(a, b));
+    this.radarPing(p, 'shot', eye);
+    this.events.slash?.({ by: p.slot, hit: hit !== null, backstab: hit?.backstab ?? false });
+    if (!hit) return;
+    this.applyDamage({
+      attacker: p.slot,
+      victim: hit.slot as PlayerSlot,
+      damage: hit.damage,
+      headshot: hit.backstab,
+      weapon: KNIFE.weaponId,
+      from: eye,
+      at: hit.at,
+    });
+  }
+
   private applyDamage(info: DamageInfo): void {
     const victim = this.players[info.victim]!;
     if (!this.damageEnabled || !victim.sim.alive || victim.hp <= 0) return;
@@ -1110,7 +1157,7 @@ export class Arena {
 
   /** Grenades : ni en Chasse ni au cache-cache, ni pour le piégeur (sauf en mode Explosif). */
   private grenadesFor(p: ServerPlayer): boolean {
-    return !this.mode.hunt && !this.mode.hideSeek && (!this.isTrapper(p) || this.mode.explosive);
+    return !this.mode.hunt && !this.mode.knife && !this.mode.hideSeek && (!this.isTrapper(p) || this.mode.explosive);
   }
 
   /** Mines posées en même temps au plus par joueur (sans limite en mode Explosif). */
@@ -1373,7 +1420,8 @@ export class Arena {
     const players: PlayerSnap[] = this.inGame.map((p) => {
       const s = p.sim;
       // Piégeur : pas d'arme en main (NO_WEAPON).
-      const w = s.lockedWeapon === NO_WEAPON ? NO_WEAPON : s.weapon;
+      // Corps à corps : couteau en main (KNIFE_WEAPON).
+      const w = s.lockedWeapon === NO_WEAPON || s.lockedWeapon === KNIFE_WEAPON ? s.lockedWeapon : s.weapon;
       let f = 0;
       if (s.alive) f |= SNAP_FLAG.alive;
       if (s.grounded) f |= SNAP_FLAG.grounded;
@@ -1452,6 +1500,7 @@ export class Arena {
       ...(this.mines.length > 0 ? { mn: this.mineSnap(forSlot) } : {}),
       zone: this.zoneSnap(),
       ra: 0,
+      ...(me ? { sp: [me.spawnSeq, me.spawnYaw] as [number, number] } : {}),
       hunt: this.huntSnap(),
       hs: this.hideSeekSnap(forSlot, nowMs),
     };

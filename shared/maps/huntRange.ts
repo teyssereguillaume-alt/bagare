@@ -43,6 +43,13 @@ const PROPS: Record<MapDef['style'], PropDef[]> = {
     { type: 'tent', pos: [-11, 0, 14.5], rotY: Math.PI / 2, scale: 0.9, color: 0xe76f51 },
     { type: 'cactus', pos: [10, 0, 9], scale: 0.9 },
   ],
+  prison: [
+    { type: 'weights', pos: [-10.5, 0, 4], rotY: Math.PI / 2 },
+    { type: 'laundry', pos: [11, 0, -4], rotY: -0.4 },
+    { type: 'bench', pos: [-10.5, 0, 10], rotY: Math.PI / 2 },
+    { type: 'hoop', pos: [11.8, 0, 9], rotY: -Math.PI / 2 },
+    { type: 'camera', pos: [-13.6, 6, 12], rotY: Math.PI / 2 },
+  ],
 };
 
 /** Enclos du joueur A (côté +z) ; celui de B est obtenu par symétrie. */

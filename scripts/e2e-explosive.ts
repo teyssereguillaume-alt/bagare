@@ -134,6 +134,9 @@ try {
     await sleep(80);
     await A.p.mouse.up();
     await until(() => (arena.minesDebug.length !== before ? true : null), 2000);
+    // S'écarte tout de suite : ses mines la visent aussi une fois armées (1,5 s), et
+    // une machine chargée pourrait la laisser à côté au-delà de ce délai.
+    Object.assign(pa.sim, { x, y: CENTER_TO_FEET, z: z - 3.5, vx: 0, vy: 0, vz: 0 });
     await sleep(MINE.placeCooldown * 1000 + 80);
   };
   for (let i = 0; i < 7; i++) await placeAt(-6 + i * 2, 2);

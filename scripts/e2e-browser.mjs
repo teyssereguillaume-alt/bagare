@@ -167,6 +167,12 @@ try {
   // ---- Déplacements synchronisés
   const a0 = await A.page.evaluate(() => window.__duelzone.info());
   const b0 = await B.page.evaluate(() => window.__duelzone.info());
+  const yawGap = (u, v) => Math.abs(Math.atan2(Math.sin(u - v), Math.cos(u - v)));
+  check(
+    "Chaque joueur commence tourné vers le côté dégagé choisi par le serveur",
+    [a0, b0].every((i) => i.spawn[0] >= 1 && yawGap(i.yaw, i.spawn[1]) < 1e-3),
+    [a0, b0].map((i) => `n°${i.spawn[0]} caméra ${i.yaw.toFixed(2)} / serveur ${i.spawn[1].toFixed(2)}`).join(' ; '),
+  );
   await A.page.keyboard.down('KeyW');
   await A.page.keyboard.down('ShiftLeft');
   await sleep(1200);

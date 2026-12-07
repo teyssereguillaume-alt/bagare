@@ -146,6 +146,9 @@ export class Room {
 
   private applyMode(mode: ModeId): void {
     this.mode = mode;
+    // Mode lié à une arène (Corps à corps : le pénitencier) : elle est choisie d'office.
+    const fixed = getMode(mode).map;
+    if (fixed && isMapId(fixed)) this.currentMapId = fixed;
     // Le mode Chasse se joue sur un terrain dédié (habillé comme l'arène choisie).
     if (mapForMode(this.currentMapId, mode).id !== this.arena.map.id) {
       this.arena.dispose();
@@ -166,6 +169,9 @@ export class Room {
       pickup: (ev) => this.broadcast('pickup', ev),
       huntShot: (r) => this.onHuntShot(r, this.lastTick),
       flash: (ev) => this.broadcast('flash', ev),
+      slash: (ev) => {
+        for (const s of this.occupied) if (s !== ev.by) this.sendTo(s, 'slash', ev);
+      },
     });
   }
 
@@ -190,6 +196,11 @@ export class Room {
     if (!m || this.phase !== 'lobby' || !isMapId(mapId)) return false;
     this.lastActivity = nowMs;
     if (mapId === this.currentMapId) return true;
+    const fixed = this.modeConfig.map;
+    if (fixed && fixed !== mapId) {
+      this.sendTo(slot, 'notice', { message: `Le mode « ${this.modeConfig.name} » se joue dans l'arène « ${getMap(fixed).name} ».` });
+      return false;
+    }
     this.arena.dispose();
     this.currentMapId = mapId;
     this.arena = this.createArena();
