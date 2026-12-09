@@ -210,6 +210,8 @@ export class InputManager {
     if (this.reloadLatch || k.has('KeyR')) bits |= KEY.reload;
     if (this.grenadeLatch || k.has('KeyG')) bits |= KEY.grenade;
     if (this.abilityLatch || k.has('KeyE')) bits |= KEY.ability;
+    // Bedwars : détruire un lit (touche maintenue).
+    if (k.has('KeyF')) bits |= KEY.use;
     bits |= this.touchHeld;
     this.reloadLatch = false;
     this.jumpLatch = false;

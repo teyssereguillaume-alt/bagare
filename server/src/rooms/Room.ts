@@ -9,7 +9,7 @@ import { HIDESEEK } from '@shared/constants/hideseek';
 import { HUNT, HUNT_PART_NAMES } from '@shared/constants/hunt';
 import { DEFAULT_MODE, ZONE, getMode, gunGameWeapon, isModeId, type ModeConfig, type ModeId } from '@shared/constants/modes';
 import type { Vec3 } from '@shared/sim/hitbox';
-import { getMap, isMapId, mapForMode } from '@shared/maps';
+import { DEFAULT_MAP_ID, getMap, isMapId, mapForMode } from '@shared/maps';
 import {
   SLOTS,
   type InputCmd,
@@ -65,6 +65,8 @@ export class Room {
   damageDealt: number[] = perSlot(0);
   /** Modes continus : heure de réapparition de chaque joueur (0 : vivant). */
   respawnAt: number[] = perSlot(0);
+  /** Bedwars : joueurs éliminés pour de bon (morts sans lit). */
+  eliminated: boolean[] = perSlot(false);
   /** Joueurs du match en cours (emplacements occupés au départ, moins ceux qui sont partis). */
   participants: PlayerSlot[] = [];
   /** Auteur de la dernière élimination de chaque joueur (null : chute, auto-élimination). */
@@ -149,6 +151,8 @@ export class Room {
     // Mode lié à une arène (Corps à corps : le pénitencier) : elle est choisie d'office.
     const fixed = getMode(mode).map;
     if (fixed && isMapId(fixed)) this.currentMapId = fixed;
+    // Arène réservée à un autre mode (l'Archipel du Bedwars) : retour à l'arène par défaut.
+    else if (getMap(this.currentMapId).modeOnly && getMap(this.currentMapId).modeOnly !== mode) this.currentMapId = DEFAULT_MAP_ID;
     // Le mode Chasse se joue sur un terrain dédié (habillé comme l'arène choisie).
     if (mapForMode(this.currentMapId, mode).id !== this.arena.map.id) {
       this.arena.dispose();
@@ -172,6 +176,7 @@ export class Room {
       slash: (ev) => {
         for (const s of this.occupied) if (s !== ev.by) this.sendTo(s, 'slash', ev);
       },
+      bed: (ev) => this.onBedDestroyed(ev.owner, ev.by),
     });
   }
 
@@ -199,6 +204,12 @@ export class Room {
     const fixed = this.modeConfig.map;
     if (fixed && fixed !== mapId) {
       this.sendTo(slot, 'notice', { message: `Le mode « ${this.modeConfig.name} » se joue dans l'arène « ${getMap(fixed).name} ».` });
+      return false;
+    }
+    const only = getMap(mapId).modeOnly;
+    if (only && only !== this.mode) {
+      const m = isModeId(only) ? getMode(only).name : only;
+      this.sendTo(slot, 'notice', { message: `L'arène « ${getMap(mapId).name} » est réservée au mode « ${m} ».` });
       return false;
     }
     this.arena.dispose();
@@ -301,6 +312,8 @@ export class Room {
       else if (this.arena.hidersLeft.length === 0) this.endHideSeekRound('found', nowMs);
     } else if (this.modeConfig.kind === 'rounds') {
       this.checkLastStanding(nowMs);
+    } else if (this.modeConfig.bedwars) {
+      this.checkBedwarsWinner(nowMs);
     }
   }
 
@@ -418,6 +431,7 @@ export class Room {
     this.lastRoundReason = null;
     this.damageDealt = perSlot(0);
     this.respawnAt = perSlot(0);
+    this.eliminated = perSlot(false);
     this.lastKiller = perSlot<PlayerSlot | null>(null);
     for (const m of this.members) {
       if (m) {
@@ -690,12 +704,77 @@ export class Room {
   /** Mort d'un joueur en mode continu : point à son tueur et réapparition programmée. */
   private onContinuousDeath(victim: PlayerSlot, nowMs: number): void {
     const mode = this.modeConfig;
+    if (mode.bedwars) {
+      this.onBedwarsDeath(victim, nowMs);
+      return;
+    }
     this.respawnAt[victim] = nowMs + mode.respawn * 1000 * this.timeScale;
     const killer = this.lastKiller[victim] ?? null;
     this.lastKiller[victim] = null;
     // Roi de la colline : les éliminations ne rapportent pas de points.
     if (killer !== null && killer !== victim && !mode.zone) this.addScore(killer, nowMs);
     else this.broadcastState(nowMs);
+  }
+
+  // ------------------------------------------------------------------ Bedwars
+  /** Joueurs encore en jeu (pas éliminés pour de bon). */
+  private get bedwarsAlive(): PlayerSlot[] {
+    return this.participants.filter((s) => !this.eliminated[s]);
+  }
+
+  /**
+   * Mort en Bedwars : 1 point (élimination) au tueur ; réapparition si le lit
+   * de la victime est debout, sinon élimination définitive.
+   */
+  private onBedwarsDeath(victim: PlayerSlot, nowMs: number): void {
+    const killer = this.lastKiller[victim] ?? null;
+    this.lastKiller[victim] = null;
+    if (killer !== null && killer !== victim) this.scores[killer]!++;
+    if (this.arena.beds[victim]) {
+      this.respawnAt[victim] = nowMs + this.modeConfig.respawn * 1000 * this.timeScale;
+    } else {
+      this.eliminated[victim] = true;
+      this.respawnAt[victim] = 0;
+      log.info(`Salle ${this.code} : joueur ${victim} éliminé (${this.scoreLine()})`);
+    }
+    if (!this.checkBedwarsWinner(nowMs)) this.broadcastState(nowMs);
+  }
+
+  /** Un lit est détruit : tout le monde est prévenu. */
+  private onBedDestroyed(owner: PlayerSlot, by: PlayerSlot | null): void {
+    log.info(`Salle ${this.code} : lit du joueur ${owner} détruit${by !== null ? ` par le joueur ${by}` : ''}`);
+    this.broadcast('bed', { owner, by });
+  }
+
+  /** Fin du match quand il ne reste qu'un joueur en jeu. Renvoie vrai si le match est fini. */
+  private checkBedwarsWinner(nowMs: number): boolean {
+    if (this.phase !== 'playing' && this.phase !== 'sudden') return false;
+    const left = this.bedwarsAlive.filter((s) => this.members[s]);
+    if (left.length > 1) return false;
+    if (left.length === 1) this.endMatch(left[0]!, 'lastStanding', nowMs);
+    else this.endMatch(-1, 'draw', nowMs);
+    return true;
+  }
+
+  /** Fin du temps des lits : tous tombent, la partie continue sans réapparition. */
+  private bedwarsBedsGone(nowMs: number): void {
+    this.phase = 'sudden';
+    this.phaseEndsAt = nowMs + this.modeConfig.overtime * 1000 * this.timeScale;
+    this.arena.destroyAllBeds();
+    this.broadcastState(nowMs);
+  }
+
+  /** Fin du match au temps : le survivant avec le plus d'éliminations, puis de dégâts, l'emporte. */
+  private bedwarsTimeout(nowMs: number): void {
+    const alive = this.bedwarsAlive;
+    const top = this.leaders((s) => this.scores[s]!, alive);
+    if (top.length === 1) {
+      this.endMatch(top[0]!, 'timeout', nowMs);
+      return;
+    }
+    const byDamage = this.leaders((s) => this.damageDealt[s]!, top);
+    if (byDamage.length === 1) this.endMatch(byDamage[0]!, 'damage', nowMs);
+    else this.endMatch(-1, 'draw', nowMs);
   }
 
   /** Meneurs (ex æquo) parmi les joueurs du match selon `value`. */
@@ -749,7 +828,9 @@ export class Room {
       });
     }
     if (killed) {
-      this.broadcast('feed', { killer: info.attacker, victim: info.victim, weapon: info.weapon, headshot: info.headshot });
+      // Bedwars : sans lit, c'est une élimination définitive.
+      const final = this.modeConfig.bedwars && !this.arena.beds[info.victim];
+      this.broadcast('feed', { killer: info.attacker, victim: info.victim, weapon: info.weapon, headshot: info.headshot, ...(final ? { final: true } : {}) });
     }
   }
 
@@ -827,6 +908,7 @@ export class Room {
     this.lastRoundWinner = null;
     this.lastRoundReason = null;
     this.respawnAt = perSlot(0);
+    this.eliminated = perSlot(false);
     this.participants = [];
     this.arena.zone = null;
     this.arena.damageEnabled = false;
@@ -945,6 +1027,10 @@ export class Room {
           this.hideSeekTimeout(nowMs);
           break;
         }
+        if (this.modeConfig.bedwars) {
+          this.bedwarsBedsGone(nowMs);
+          break;
+        }
         if (this.modeConfig.kind === 'continuous') {
           this.continuousTimeout(nowMs);
           break;
@@ -959,7 +1045,8 @@ export class Room {
         this.roundTimeout(nowMs);
         break;
       case 'sudden':
-        if (this.modeConfig.kind === 'continuous') this.continuousTimeout(nowMs);
+        if (this.modeConfig.bedwars) this.bedwarsTimeout(nowMs);
+        else if (this.modeConfig.kind === 'continuous') this.continuousTimeout(nowMs);
         else this.roundTimeout(nowMs);
         break;
       case 'roundEnd':
@@ -1003,6 +1090,7 @@ export class Room {
       lastRoundReason: this.lastRoundReason,
       matchWinner: this.matchWinner,
       matchEndReason: this.matchEndReason,
+      eliminated: SLOTS.filter((s) => this.eliminated[s]),
       serverTime: nowMs,
     };
   }

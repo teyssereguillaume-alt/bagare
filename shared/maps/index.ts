@@ -7,6 +7,7 @@
 import { DESERT_ARENA } from './desertArena';
 import { MINI_CITY } from './miniCity';
 import { PRISON } from './prison';
+import { SKY_ISLANDS } from './skyIslands';
 import { SPACE_BASE } from './spaceBase';
 import { TOY_FACTORY } from './toyFactory';
 import { getMode, type ModeId } from '../constants/modes';
@@ -16,7 +17,13 @@ import type { MapDef } from './types';
 /** Arènes jouables, dans l'ordre d'affichage. */
 export const MAP_LIST: readonly MapDef[] = [TOY_FACTORY, MINI_CITY, SPACE_BASE, DESERT_ARENA, PRISON];
 
-export const MAPS: Record<string, MapDef> = Object.fromEntries(MAP_LIST.map((m) => [m.id, m]));
+/** Arènes réservées à un mode (`modeOnly`) : l'Archipel du Bedwars. */
+export const MODE_MAPS: readonly MapDef[] = [SKY_ISLANDS];
+
+/** Toutes les arènes proposées dans le salon (celles réservées à un mode à la fin). */
+export const LOBBY_MAPS: readonly MapDef[] = [...MAP_LIST, ...MODE_MAPS];
+
+export const MAPS: Record<string, MapDef> = Object.fromEntries(LOBBY_MAPS.map((m) => [m.id, m]));
 
 export const DEFAULT_MAP_ID = TOY_FACTORY.id;
 

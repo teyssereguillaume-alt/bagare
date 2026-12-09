@@ -424,7 +424,7 @@ body {
 }
 .map-picker {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -474,6 +474,10 @@ body {
 }
 .style-prison .map-swatch {
   background: repeating-linear-gradient(90deg, #3d4a5c 0 3px, transparent 3px 12px), linear-gradient(160deg, #9fb4c7 0 30%, #c9c4b8 30% 62%, #8d96a3 62%);
+}
+.style-sky .map-swatch {
+  background: radial-gradient(ellipse 30% 14% at 30% 58%, #7ccf5a 0 60%, transparent 62%), radial-gradient(ellipse 22% 10% at 74% 46%, #7ccf5a 0 60%, transparent 62%),
+    linear-gradient(180deg, #8fd3ff 0 62%, #ffffff 62% 72%, #cfeeff 72%);
 }
 .map-name {
   font-family: var(--font-title);
@@ -2286,6 +2290,17 @@ html.touch .hud {
   transform-origin: bottom;
 }
 /* Grenade en haut à droite : loin du pouce qui tire et vise (pas d'appui par mégarde). */
+.t-btn.use {
+  width: 66px;
+  height: 66px;
+  right: calc(var(--safe-r) + 190px);
+  bottom: calc(var(--safe-b) + 92px);
+  background: rgba(255, 95, 162, 0.92);
+  color: #fff;
+}
+.t-btn.use .t-ico {
+  font-size: 24px;
+}
 .t-btn.grenade {
   width: 52px;
   height: 52px;
@@ -2526,4 +2541,75 @@ html.touch .hud {
   .panel {
     padding: 18px 16px;
   }
+}
+
+/* ---------------------------------------------------------------- Bedwars */
+.score-box .nm-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.score-box .bed-state {
+  font-size: 14px;
+  line-height: 1;
+  flex: none;
+}
+.score-box .bed-state.broken {
+  animation: blink 0.8s infinite;
+}
+.score-box.eliminated {
+  opacity: 0.5;
+  filter: grayscale(0.7);
+}
+.use-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 46px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  font-size: 15px;
+  color: #fff;
+  text-shadow: 0 2px 0 var(--ink);
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 6px 12px 8px;
+  border-radius: 12px;
+  background: rgba(29, 27, 58, 0.72);
+}
+.use-prompt .use-bar {
+  width: 150px;
+  height: 12px;
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  background: rgba(29, 27, 58, 0.6);
+  overflow: hidden;
+}
+.use-prompt .use-fill {
+  height: 100%;
+  background: var(--bed, var(--pink));
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.use-prompt.active .use-text {
+  animation: blink 0.4s infinite;
+}
+.kf.final {
+  border-color: var(--danger);
+}
+/* Téléphone : l'invite du lit passe entre le viseur et l'arme affichée en bas. */
+.hud.touch .use-prompt {
+  top: calc(50% + 18px);
+  font-size: 12px;
+  padding: 4px 10px 6px;
+  gap: 3px;
+}
+.hud.touch .use-prompt .use-bar {
+  width: 120px;
+  height: 9px;
+  border-width: 2px;
 }

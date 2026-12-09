@@ -28,5 +28,7 @@ export const keyLabel = {
   mineExplosive: () => (touch ? 'Le bouton MINE' : 'Clic gauche'),
   /** Corps à corps : coup de couteau. */
   fire: () => (touch ? 'Bouton 🔪' : 'Clic gauche'),
+  /** Bedwars : détruire un lit (maintenu). */
+  use: () => (touch ? '🛏️ LIT' : 'F'),
   resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
 };

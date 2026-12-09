@@ -34,6 +34,7 @@ const MATCH_REASONS: Partial<Record<MatchEndReason, [string, string]>> = {
   timeout: ['Meilleur score à la fin du temps', 'Score inférieur à la fin du temps'],
   damage: ['Égalité au score : départagé aux dégâts infligés', 'Égalité au score : départagé aux dégâts infligés'],
   forfeit: ['Victoire par abandon des adversaires', 'Défaite par abandon'],
+  lastStanding: ['Dernier joueur encore en jeu', 'Éliminé : plus de lit ni de vie'],
 };
 
 export interface ResultsActions {

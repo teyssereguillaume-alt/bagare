@@ -3,6 +3,7 @@
  * projectiles, grenades, atouts de classe, trousses de soin, dégâts.
  * Ne gère pas les manches (voir rooms/Room.ts).
  */
+import { BEDWARS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
 import { ARMOR_DAMAGE_FACTOR, RADAR_STEP_DISTANCE, classIndex, getClass } from '@shared/constants/classes';
 import {
   CENTER_TO_FEET,
@@ -32,6 +33,8 @@ import {
   KEY,
   SNAP_FLAG,
   type AbilityEvent,
+  type BedEvent,
+  type BedwarsSnap,
   type ExplosionEvent,
   type FlashEvent,
   type SlashEvent,
@@ -52,7 +55,8 @@ import {
   SLOTS,
 } from '@shared/types/protocol';
 import { shotRandom } from '@shared/sim/spread';
-import { spawnCandidates } from '@shared/sim/spawnGrid';
+import { pointBoxDistance, spawnCandidates } from '@shared/sim/spawnGrid';
+import type { BoxDef } from '@shared/maps/types';
 import { bodyTarget, eyePosition, explosionDamage, resolveHitscan, spreadDirection, type HitTarget } from './Combat';
 import { LagHistory } from './LagHistory';
 import { ServerPlayer } from './ServerPlayer';
@@ -81,6 +85,8 @@ export interface ArenaEvents {
   flash?(ev: FlashEvent): void;
   /** Corps à corps : coup de couteau. */
   slash?(ev: SlashEvent): void;
+  /** Bedwars : un lit a été détruit. */
+  bed?(ev: BedEvent): void;
 }
 
 export interface HuntShotResult {
@@ -214,6 +220,9 @@ export class Arena {
   spawnRandom: () => number = Math.random;
   /** Horloge serveur du dernier tick (délais du cache-cache). */
   private now = 0;
+  /** Bedwars : base de chaque emplacement (-1 : aucune) et lit encore debout. */
+  bases: number[] = SLOTS.map(() => -1);
+  beds: boolean[] = SLOTS.map(() => false);
 
   constructor(
     readonly map: MapDef,
@@ -242,6 +251,7 @@ export class Arena {
     if (!p.active) return;
     if (p.abilityT > 0) this.endAbility(p);
     this.mines = this.mines.filter((m) => m.owner !== slot);
+    this.beds[slot] = false;
     p.active = false;
     p.sim.alive = false;
     p.sim.frozen = true;
@@ -281,6 +291,124 @@ export class Arena {
     this.mines = [];
     this.hideSeek = null;
     this.hunt = this.mode.hunt ? { walls: createHuntWalls(), holes: [], shooter: 0, step: 'hide', turn: 0 } : null;
+    this.assignBases();
+  }
+
+  // ------------------------------------------------------------------ Bedwars
+  /**
+   * Bedwars : une base par joueur, les plus écartées possible (tournées au
+   * hasard autour de l'archipel), chacune avec son lit debout.
+   */
+  private assignBases(): void {
+    this.bases = SLOTS.map(() => -1);
+    this.beds = SLOTS.map(() => false);
+    const all = this.map.bases ?? [];
+    if (!this.mode.bedwars || all.length === 0) return;
+    const live = this.inGame;
+    const layout = baseLayout(Math.min(live.length, all.length));
+    const turn = Math.min(all.length - 1, Math.floor(this.spawnRandom() * all.length));
+    live.forEach((p, i) => {
+      if (i >= layout.length) return;
+      this.bases[p.slot] = (layout[i]! + turn) % all.length;
+      this.beds[p.slot] = true;
+    });
+  }
+
+  /** Lit d'un joueur (boîte au sol), null s'il n'a pas de base. */
+  bedBox(slot: PlayerSlot): BoxDef | null {
+    const b = this.bases[slot]!;
+    const def = b >= 0 ? this.map.bases?.[b] : undefined;
+    if (!def) return null;
+    const [w, h, l] = BEDWARS.bedSize;
+    return { kind: 'crate', pos: [...def.bed.pos], size: [w, h, l], rot: { axis: 'y', angle: def.bed.yaw } };
+  }
+
+  /** Point d'apparition de la base d'un joueur (Bedwars). */
+  private baseSpawn(slot: PlayerSlot): { pos: Vec3; yaw: number } | null {
+    const b = this.bases[slot]!;
+    const def = b >= 0 ? this.map.bases?.[b] : undefined;
+    return def ? { pos: [...def.spawn.pos], yaw: def.spawn.yaw } : null;
+  }
+
+  /**
+   * Lit adverse à portée du joueur (ses yeux à moins de 2,5 m du lit, rien
+   * entre les deux) : le plus proche. -1 : aucun.
+   */
+  bedInReach(p: ServerPlayer): number {
+    if (!this.mode.bedwars || !p.sim.alive) return -1;
+    const eye = eyePosition(p.sim);
+    let best = -1;
+    let bestD = Infinity;
+    for (const o of this.inGame) {
+      if (o.slot === p.slot || !this.beds[o.slot]) continue;
+      const box = this.bedBox(o.slot);
+      if (!box) continue;
+      const d = pointBoxDistance(eye, box);
+      if (d > BEDWARS.breakRange || d >= bestD) continue;
+      const top: Vec3 = [box.pos[0], box.pos[1] + box.size[1] / 2, box.pos[2]];
+      if (!this.physics.lineOfSight(eye, top)) continue;
+      best = o.slot;
+      bestD = d;
+    }
+    return best;
+  }
+
+  /**
+   * Destruction des lits : il faut maintenir la touche F 2 s sur le même lit
+   * (à portée). Relâcher, s'éloigner, changer de lit ou être touché remet le
+   * compteur à zéro. Décompté par le serveur (horloge du tick).
+   */
+  private updateBeds(dt: number): void {
+    if (!this.mode.bedwars) return;
+    for (const p of this.inGame) {
+      const fresh = this.now - p.lastInputAt <= 250;
+      const holding = this.damageEnabled && this.canAct(p) && fresh && (p.prevKeys & KEY.use) !== 0;
+      const target = holding ? this.bedInReach(p) : -1;
+      if (target < 0) {
+        p.breakTarget = -1;
+        p.breakT = 0;
+        continue;
+      }
+      if (target !== p.breakTarget) {
+        p.breakTarget = target;
+        p.breakT = 0;
+      }
+      p.breakT += dt;
+      if (p.breakT >= BEDWARS.breakTime * this.timeScale) {
+        p.breakTarget = -1;
+        p.breakT = 0;
+        this.destroyBed(target as PlayerSlot, p.slot);
+      }
+    }
+  }
+
+  /** Détruit le lit d'un joueur (`by` null : fin du temps, ou départ). */
+  destroyBed(owner: PlayerSlot, by: PlayerSlot | null): void {
+    if (!this.beds[owner]) return;
+    this.beds[owner] = false;
+    for (const p of this.inGame) if (p.breakTarget === owner) {
+      p.breakTarget = -1;
+      p.breakT = 0;
+    }
+    this.events.bed?.({ owner, by });
+  }
+
+  /** Fin du temps des lits : tous ceux encore debout tombent. */
+  destroyAllBeds(): void {
+    for (const p of this.inGame) if (this.beds[p.slot]) this.destroyBed(p.slot, null);
+  }
+
+  private bedwarsSnap(forSlot: PlayerSlot | null): BedwarsSnap | undefined {
+    if (!this.mode.bedwars) return undefined;
+    const me = forSlot === null ? null : this.players[forSlot]!;
+    const target = me && me.active ? (me.breakTarget >= 0 ? me.breakTarget : this.bedInReach(me)) : -1;
+    const progress = me && me.breakTarget >= 0 ? Math.min(1, me.breakT / (BEDWARS.breakTime * this.timeScale)) : 0;
+    return {
+      b: this.bases.slice(),
+      a: this.beds.map((v) => (v ? 1 : 0)),
+      p: Math.round(progress * 100) / 100,
+      t: target,
+    };
   }
 
   // ------------------------------------------------------------------ Cache-cache
@@ -601,7 +729,11 @@ export class Arena {
   /** Place les joueurs pour une nouvelle manche. */
   resetForRound(pairIndex: number, swapSides: boolean): void {
     // Chasse : enclos fixes face à face ; ailleurs, apparitions tirées au sort.
-    const spots = this.mode.hunt ? this.spawnSpots(pairIndex, swapSides) : this.randomSpawns(this.inGame.length);
+    const spots = this.mode.hunt
+      ? this.spawnSpots(pairIndex, swapSides)
+      : this.mode.bedwars && this.map.bases
+        ? this.inGame.map((p) => this.baseSpawn(p.slot) ?? this.pickSpawn([], 0))
+        : this.randomSpawns(this.inGame.length);
     this.inGame.forEach((p, idx) => {
       const sp = spots[idx]!;
       const s = p.sim;
@@ -632,6 +764,9 @@ export class Arena {
       p.grenades = this.grenadesFor(p) ? GRENADE.max : 0;
       p.grenadeCd = 0;
       p.mineCd = 0;
+      p.breakTarget = -1;
+      p.breakT = 0;
+      p.lastHitBy = null;
     });
     this.projectiles = [];
     this.grenades = [];
@@ -709,7 +844,8 @@ export class Arena {
   respawn(slot: PlayerSlot): void {
     const p = this.players[slot]!;
     const foes = this.inGame.filter((o) => o.slot !== slot && o.sim.alive).map((o): Vec3 => [o.sim.x, o.sim.y, o.sim.z]);
-    const best = this.pickSpawn(foes, this.spawnSpacing(this.inGame.length) * 0.8);
+    // Bedwars : on réapparaît dans sa base, près de son lit.
+    const best = (this.mode.bedwars ? this.baseSpawn(slot) : null) ?? this.pickSpawn(foes, this.spawnSpacing(this.inGame.length) * 0.8);
     if (!best) return;
     const s = p.sim;
     s.x = best.pos[0];
@@ -731,6 +867,9 @@ export class Arena {
     p.ghost = null;
     p.abilityT = 0;
     p.radarStep = 0;
+    p.breakTarget = -1;
+    p.breakT = 0;
+    p.lastHitBy = null;
   }
 
   /** Course aux armes : impose une nouvelle arme (chargée) au joueur. */
@@ -815,6 +954,7 @@ export class Arena {
     this.updateMines();
     this.updateAbilities(dt);
     this.updateMedkits();
+    this.updateBeds(dt);
 
     const dead: PlayerSlot[] = [];
     for (const p of live) {
@@ -823,13 +963,24 @@ export class Arena {
         p.sim.aiming = false;
         dead.push(p.slot);
       }
-      // Hors limites : élimination.
+      // Hors limites : élimination. Bedwars : la chute compte pour le dernier adversaire
+      // qui a touché la victime peu avant (poussée dans le vide).
       if (p.sim.alive && p.sim.y < this.map.killY) {
         p.hp = 0;
         p.sim.alive = false;
         dead.push(p.slot);
+        const credit =
+          this.mode.bedwars && p.lastHitBy !== null && nowMs - p.lastHitAt <= BEDWARS.voidCredit * 1000 * this.timeScale ? p.lastHitBy : null;
         this.events.damage(
-          { attacker: null, victim: p.slot, damage: MAX_HEALTH, headshot: false, weapon: 0, from: [p.sim.x, p.sim.y, p.sim.z], at: [p.sim.x, p.sim.y, p.sim.z] },
+          {
+            attacker: credit,
+            victim: p.slot,
+            damage: MAX_HEALTH,
+            headshot: false,
+            weapon: this.mode.bedwars ? VOID_WEAPON : 0,
+            from: [p.sim.x, p.sim.y, p.sim.z],
+            at: [p.sim.x, p.sim.y, p.sim.z],
+          },
           true,
         );
       }
@@ -856,6 +1007,7 @@ export class Arena {
     const before = { x: p.sim.x, z: p.sim.z };
     const res = stepPlayer(p.sim, cmd, this.physics.mover, SIM_DT);
     p.lastProcessedSeq = cmd.s;
+    p.lastInputAt = nowMs;
     // Garde-fou : la simulation serveur ne doit jamais dépasser la vitesse maximale
     // (hors explosions qui projettent le joueur).
     const moved = Math.hypot(p.sim.x - before.x, p.sim.z - before.z);
@@ -1079,6 +1231,13 @@ export class Arena {
     }
     if (dmg <= 0) return;
     victim.hp -= dmg;
+    // Bedwars : être touché interrompt la destruction d'un lit ; on retient l'auteur (chute dans le vide).
+    victim.breakTarget = -1;
+    victim.breakT = 0;
+    if (info.attacker !== null && info.attacker !== info.victim) {
+      victim.lastHitBy = info.attacker;
+      victim.lastHitAt = this.now;
+    }
     this.events.damage({ ...info, damage: dmg, armored }, victim.hp <= 0);
   }
 
@@ -1503,6 +1662,7 @@ export class Arena {
       ...(me ? { sp: [me.spawnSeq, me.spawnYaw] as [number, number] } : {}),
       hunt: this.huntSnap(),
       hs: this.hideSeekSnap(forSlot, nowMs),
+      ...(this.mode.bedwars ? { bw: this.bedwarsSnap(forSlot) } : {}),
     };
   }
 

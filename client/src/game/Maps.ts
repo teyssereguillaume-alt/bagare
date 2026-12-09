@@ -18,8 +18,10 @@ import {
   concreteTexture,
   corrugatedTexture,
   decalTexture,
+  earthTexture,
   facadeTexture,
   floorTexture,
+  grassTexture,
   grateTexture,
   hazardTexture,
   hullTexture,
@@ -218,6 +220,20 @@ function kitFor(style: MapStyle): StyleKit {
         crate: () => toon(0xe0b77c, { map: woodTexture() }),
         pillar: (c) => toon(c ?? 0xc2c6cc, { map: concreteTexture() }),
         rail: toon(0x3d4a5c),
+      };
+    case 'sky':
+      return {
+        floor: toon(0xffffff, { map: grassTexture() }),
+        floorTile: 4,
+        wall: brick,
+        platform: () => toon(0xffffff, { map: plankTexture() }),
+        platformTile: 2,
+        platformEdge: null,
+        ramp: () => toon(0xffffff, { map: plankTexture() }),
+        rampTile: 1.5,
+        crate: () => toon(0xffffff, { map: woodTexture() }),
+        pillar: (c) => toon(c ?? 0x9aa1ab),
+        rail: toon(0x8a5a32),
       };
     case 'factory':
     default:
@@ -424,6 +440,33 @@ export function buildMap(def: MapDef, quality: Quality): MapVisual {
       case 'tower':
         buildTower(b, batch, group, animated, outline);
         break;
+      case 'island': {
+        // Île flottante : herbe dessus, terre et roche dessous, prolongée par une pointe rocheuse.
+        const grassH = 0.3;
+        const top = worldBox(w, grassH, d, kit.floorTile);
+        batch.add(top, kit.floor, new THREE.Matrix4().multiplyMatrices(mat, T(0, h / 2 - grassH / 2, 0)));
+        top.dispose();
+        const earth = toon(0xffffff, { map: earthTexture() });
+        const body = worldBox(w * 0.98, h - grassH, d * 0.98, 3);
+        batch.add(body, earth, new THREE.Matrix4().multiplyMatrices(mat, T(0, -grassH / 2, 0)));
+        body.dispose();
+        const r = Math.min(w, d) * 0.5;
+        const depth = Math.max(w, d) * 0.6;
+        const cone = new THREE.CylinderGeometry(r, 0.4, depth, 7, 2);
+        batch.add(cone, earth, new THREE.Matrix4().multiplyMatrices(mat, T(0, -h / 2 - depth / 2 + 0.05, 0)));
+        cone.dispose();
+        break;
+      }
+      case 'bridge': {
+        const g = worldBox(w, h, d, 1.5);
+        batch.add(g, toon(0xffffff, { map: plankTexture() }), mat, outline);
+        g.dispose();
+        // Longerons sombres sous les planches (purement visuels).
+        const beam = new THREE.BoxGeometry(0.2, 0.25, d);
+        for (const sx of [-1, 1]) batch.add(beam, toon(0x6b3e1e), new THREE.Matrix4().multiplyMatrices(mat, T(sx * (w / 2 - 0.15), -h / 2 - 0.12, 0)));
+        beam.dispose();
+        break;
+      }
       case 'console': {
         const g = new THREE.BoxGeometry(w, h, d);
         batch.add(g, toon(0x3d4a63), mat, outline);
@@ -1076,6 +1119,30 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
       addClouds(group, animated, 5, 0xfff8ec, k);
       break;
     }
+    case 'sky': {
+      // Mer de nuages loin sous les îles (le vide), îlots lointains et nuages hauts.
+      addCloudSea(group, animated, k);
+      const earth = toon(0xffffff, { map: earthTexture() });
+      const grass = toon(0xffffff, { map: grassTexture() });
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.35;
+        const r = 95 + ((i * 37) % 40);
+        const y = -6 + ((i * 53) % 30);
+        const size = 6 + ((i * 29) % 9);
+        const top = worldBox(size, 0.6, size * 0.8, 4);
+        batch.add(top, grass, T(Math.cos(a) * r, y, Math.sin(a) * r));
+        top.dispose();
+        const cone = new THREE.CylinderGeometry(size * 0.5, 0.3, size * 0.9, 6);
+        batch.add(cone, earth, T(Math.cos(a) * r, y - 0.3 - size * 0.45, Math.sin(a) * r));
+        cone.dispose();
+      }
+      const sun = new THREE.Mesh(new THREE.CircleGeometry(10, 32), new THREE.MeshBasicMaterial({ color: 0xfff3b0, fog: false }));
+      sun.position.set(-70, 95, -60);
+      sun.lookAt(0, 0, 0);
+      group.add(sun);
+      addClouds(group, animated, 7, 0xffffff, 1.2);
+      break;
+    }
     case 'prison': {
       // Plafond de béton au ras des murs, percé au-dessus de la cour (décalque « court »).
       const court = def.decals.find((d) => d.type === 'court');
@@ -1127,6 +1194,31 @@ function buildSky(def: MapDef, group: THREE.Group, batch: StaticBatcher, animate
     }
   }
   void disposables;
+}
+
+/** Archipel : mer de nuages sous les îles, qui dérive lentement (on y tombe). */
+function addCloudSea(group: THREE.Group, animated: Animator[], k = 1): void {
+  const mat = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: null });
+  const puff = new THREE.SphereGeometry(1, 10, 7);
+  const sea = new THREE.Group();
+  sea.name = 'cloud-sea';
+  let s = 11;
+  const rand = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let i = 0; i < 70; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = Math.sqrt(rand()) * 140 * k;
+    const m = new THREE.Mesh(puff, mat);
+    m.position.set(Math.cos(a) * r, -26 - rand() * 14, Math.sin(a) * r);
+    m.scale.set(8 + rand() * 10, 2.5 + rand() * 3, 8 + rand() * 10);
+    sea.add(m);
+  }
+  group.add(sea);
+  animated.push((dt) => {
+    sea.rotation.y += dt * 0.006;
+  });
 }
 
 function addClouds(group: THREE.Group, animated: Animator[], n: number, color: number, k = 1): void {

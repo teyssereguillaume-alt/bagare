@@ -50,6 +50,11 @@ const PROPS: Record<MapDef['style'], PropDef[]> = {
     { type: 'hoop', pos: [11.8, 0, 9], rotY: -Math.PI / 2 },
     { type: 'camera', pos: [-13.6, 6, 12], rotY: Math.PI / 2 },
   ],
+  // L'Archipel est réservé au Bedwars : ce terrain n'est jamais joué, mais reste habillable.
+  sky: [
+    { type: 'tree', pos: [-10.5, 0, 3], scale: 1.3 },
+    { type: 'tree', pos: [11, 0, -4], scale: 1.1 },
+  ],
 };
 
 /** Enclos du joueur A (côté +z) ; celui de B est obtenu par symétrie. */

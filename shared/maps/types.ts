@@ -33,7 +33,12 @@ export type BoxKind =
   /** Grillage de la cour : arrêtent les déplacements, pas les balles ni la vue. */
   | 'fence'
   /** Mirador (fût de béton ; cabine et projecteur dessinés par le client). */
-  | 'tower';
+  | 'tower'
+  // Archipel (Bedwars)
+  /** Île flottante (herbe dessus, roche dessous). */
+  | 'island'
+  /** Pont de planches entre deux îles. */
+  | 'bridge';
 
 export interface BoxDef {
   /** Centre de la boîte. */
@@ -60,7 +65,7 @@ export interface DecalDef {
 }
 
 /** Habillage visuel général d'une arène (textures, ciel, toit). */
-export type MapStyle = 'factory' | 'city' | 'space' | 'desert' | 'prison';
+export type MapStyle = 'factory' | 'city' | 'space' | 'desert' | 'prison' | 'sky';
 
 /** Point de vue des écrans de menu, de salon et de fin de match. */
 export interface Showcase {
@@ -121,6 +126,13 @@ export type PropType =
   | 'camera';
 
 /** Décor purement visuel (sans collision, ou collision déjà couverte par une boîte). */
+/** Base d'un joueur (Bedwars) : point d'apparition et lit à défendre. */
+export interface BaseDef {
+  spawn: SpawnPoint;
+  /** Centre du lit (posé au sol) et orientation (lacet) de sa longueur. */
+  bed: { pos: [number, number, number]; yaw: number };
+}
+
 export interface PropDef {
   type: PropType;
   pos: [number, number, number];
@@ -164,4 +176,8 @@ export interface MapDef {
   theme: MapTheme;
   /** Facteur d'agrandissement appliqué à la description d'origine (1 : taille d'origine). */
   scale?: number;
+  /** Bases des joueurs (Bedwars), dans l'ordre autour de l'arène. */
+  bases?: BaseDef[];
+  /** Arène réservée à un mode (identifiant du mode) : grisée dans le salon pour les autres. */
+  modeOnly?: string;
 }

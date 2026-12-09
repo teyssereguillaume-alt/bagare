@@ -3,6 +3,7 @@
  * prédiction, interpolation de l'adversaire, effets, audio et HUD.
  */
 import * as THREE from 'three';
+import { BEDWARS } from '@shared/constants/bedwars';
 import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
 import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
@@ -27,6 +28,8 @@ import {
   SLOTS,
   SNAP_FLAG,
   type AbilityEvent,
+  type BedEvent,
+  type BedwarsSnap,
   type ExplosionEvent,
   type GearSnap,
   type HideSeekSnap,
@@ -53,6 +56,7 @@ import { grenadeLabel, type HUD } from '../ui/HUD';
 import { emptyStats, type MatchStats } from '../ui/Results';
 import type { GameSettings } from '../ui/Settings';
 import type { AudioEngine } from './Audio';
+import { BedsView } from './Beds';
 import { FPSCamera } from './Camera';
 import { PLAYER_COLORS } from './Characters';
 import { Effects, type ProjectileVisual } from './Effects';
@@ -91,6 +95,7 @@ const HEMI_BY_STYLE: Record<MapStyle, [number, number, number]> = {
   space: [0xb9c8ff, 0x3a3f66, 1.5],
   desert: [0xfff1d6, 0xc99a5b, 1.55],
   prison: [0xe6eef5, 0x8a8f96, 1.5],
+  sky: [0xeaf6ff, 0x7c9a6a, 1.6],
 };
 
 export class Game {
@@ -168,6 +173,11 @@ export class Game {
   /** Corps à corps : coups portés (prédits) et coups adverses vus (tests). */
   private slashes = 0;
   private seenSlashes = 0;
+  /** Bedwars : lits des bases (3D) et dernier état reçu du serveur. */
+  private beds: BedsView | null = null;
+  private bw: BedwarsSnap | null = null;
+  /** Bedwars : lits détruits vus (tests) et heure de la dernière alerte « ton lit ». */
+  private bedsBroken = 0;
   /** Numéro de la dernière apparition appliquée à la caméra (voir Snapshot.sp). */
   private spawnSeq = -1;
   private spawnYaw = 0;
@@ -329,6 +339,21 @@ export class Game {
     this.scene.remove(this.effects.group);
     this.effects = new Effects(q);
     this.scene.add(this.effects.group);
+    if (this.beds) {
+      this.scene.remove(this.beds.group);
+      this.beds.dispose();
+      this.beds = null;
+    }
+    if (this.map.bases) {
+      this.beds = new BedsView(this.map, (pos, color) => {
+        // Plumes blanches et éclats de la couleur du lit.
+        this.effects.puff(pos, 0xffffff, 30, 3.2);
+        this.effects.puff(pos, color, 16, 2.4);
+        this.audio.bedBreak({ x: pos.x, y: pos.y, z: pos.z });
+      });
+      this.beds.sync(this.bw);
+      this.scene.add(this.beds.group);
+    }
     this.remoteProjectiles.clear();
     this.localRockets = [];
     this.scene.traverse((o) => {
@@ -672,6 +697,9 @@ export class Game {
       this.gear.setZone(s.zone, this.mySlot);
     }
     this.respawnAt = s.ra;
+    this.bw = s.bw ?? null;
+    this.beds?.sync(this.bw);
+    this.hud.setBeds(this.bw ? this.bw.a : null, this.room?.eliminated ?? []);
     this.hunt = s.hunt;
     this.hs = s.hs;
     // Aveuglement du chercheur : l'instantané fait foi (reconnexion, fin de manche).
@@ -1066,6 +1094,22 @@ export class Game {
     this.audio.impact({ x: pos.x, y: pos.y, z: pos.z });
   }
 
+  /** Bedwars : un lit vient d'être détruit (le nuage de plumes suit l'instantané). */
+  onBed(ev: BedEvent): void {
+    if (this.mode !== 'match' || !this.room) return;
+    this.bedsBroken++;
+    const owner = this.names[ev.owner] ?? '?';
+    const by = ev.by !== null ? (this.names[ev.by] ?? '?') : null;
+    if (ev.owner === this.mySlot) {
+      this.audio.bedAlarm();
+      this.hud.showNotice(by ? `${by} a détruit ton lit ! Ta prochaine mort sera définitive.` : 'Ton lit est tombé : ta prochaine mort sera définitive.', true, 4000);
+    } else if (ev.by === this.mySlot) {
+      this.hud.showNotice(`Lit de ${owner} détruit ! Sa prochaine mort sera définitive.`, false, 3000);
+    } else if (by) {
+      this.hud.showNotice(`${by} a détruit le lit de ${owner}.`, false, 2500);
+    }
+  }
+
   onFeed(ev: KillFeedEvent): void {
     if (this.mode !== 'match' || !this.room) return;
     if (ev.victim === this.mySlot) this.lastKiller = ev.killer !== null && ev.killer !== ev.victim ? ev.killer : null;
@@ -1215,6 +1259,7 @@ export class Game {
     this.effects.update(dt, this.cam.camera);
     this.gear.update(dt);
     this.mineVis.update(dt);
+    this.beds?.update(dt);
     this.render();
   }
 
@@ -1440,6 +1485,7 @@ export class Game {
 
     // Compte à rebours et messages centraux
     this.updateCenterMessage(room, alive);
+    this.updateUsePrompt(alive, matchEnded);
 
     // Informations propres au mode (zone, progression des armes, prolongation)
     this.updateModeHud(room, eye);
@@ -1466,7 +1512,7 @@ export class Game {
       gear: this.hudGear(),
       mines: this.isTrapper ? { placed: this.myMines, max: this.explosive ? Infinity : MINE.max } : null,
       knife: this.isKnife,
-      touch: this.input.touch ? this.touchButtons(alive, matchEnded) : null,
+      touch: this.input.touch ? { ...this.touchButtons(alive, matchEnded), use: this.bedTarget(alive, matchEnded) >= 0 } : null,
     });
   }
 
@@ -1645,6 +1691,57 @@ export class Game {
     this.audio.grenadeThrow(null);
   }
 
+  /**
+   * Bedwars : lit adverse à portée du joueur local (emplacement de son
+   * propriétaire), d'après le serveur ; -1 : aucun.
+   */
+  private bedTarget(alive: boolean, matchEnded: boolean): number {
+    const bw = this.bw;
+    const phase = this.room?.phase;
+    if (!bw || !alive || matchEnded || (phase !== 'playing' && phase !== 'sudden')) return -1;
+    return bw.t;
+  }
+
+  /** Bedwars : invite « F : détruire le lit de … » et jauge sous le viseur. */
+  private updateUsePrompt(alive: boolean, matchEnded: boolean): void {
+    const t = this.bedTarget(alive, matchEnded);
+    if (t < 0 || !this.bw) {
+      this.hud.setUsePrompt(null);
+      return;
+    }
+    const key = this.input.touch ? 'Maintiens 🛏️ LIT' : 'Maintiens F';
+    const name = this.names[t] ?? '?';
+    const color = `#${(PLAYER_COLORS[t] ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    this.hud.setUsePrompt(this.bw.p > 0 ? `Destruction du lit de ${name}…` : `${key} : détruire le lit de ${name}`, this.bw.p, color);
+  }
+
+  /** Bedwars : ligne d'information (état de mon lit, lits adverses, chute des lits). */
+  private bedwarsInfo(room: RoomStateDTO): void {
+    const bw = this.bw;
+    const now = this.net.serverNow();
+    const left = Math.max(0, Math.ceil((room.phaseEndsAt - now) / 1000));
+    const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    if (room.eliminated.includes(this.mySlot as PlayerSlot)) {
+      this.hud.setModeInfo('💀 Éliminé : tu regardes la fin de la partie', 'neutral');
+      return;
+    }
+    if (!bw || room.phase === 'countdown') {
+      this.hud.setModeInfo(`🛏️ Défends ton lit, détruis ceux des autres (${keyLabel.use()} maintenu ${BEDWARS.breakTime} s)`, 'neutral');
+      return;
+    }
+    const foes = this.matchSlots.filter((i) => i !== this.mySlot && bw.a[i] === 1).length;
+    const mine = bw.a[this.mySlot] === 1;
+    if (room.phase === 'sudden') {
+      const alive = this.matchSlots.filter((i) => !room.eliminated.includes(i as PlayerSlot)).length;
+      this.hud.setModeInfo(`💥 Plus aucun lit : chaque mort est définitive • ${alive} en jeu • fin dans ${clock}`, 'alert');
+      return;
+    }
+    this.hud.setModeInfo(
+      `${mine ? '🛏️ Ton lit est debout' : '❌ Ton lit est détruit : ne meurs pas !'} • ${foes} lit${foes > 1 ? 's' : ''} adverse${foes > 1 ? 's' : ''} • tous les lits tombent dans ${clock}`,
+      mine ? 'mine' : 'alert',
+    );
+  }
+
   private updateModeHud(room: RoomStateDTO | null, eye: THREE.Vector3): void {
     const playing = room && (room.phase === 'playing' || room.phase === 'sudden' || room.phase === 'countdown');
     if (!room || !playing) {
@@ -1654,6 +1751,11 @@ export class Game {
     }
     const mode = getMode(room.mode);
     const me = room.scores[this.mySlot];
+    if (mode.bedwars) {
+      this.hud.setZoneMarker(null);
+      this.bedwarsInfo(room);
+      return;
+    }
     if (mode.hideSeek) {
       this.hud.setZoneMarker(null);
       const hs = this.hs;
@@ -1874,8 +1976,13 @@ export class Game {
       this.hud.setCenter('GO !', '', true);
       return;
     }
-    if (room.phase === 'sudden' && performance.now() % 2000 < 1200) {
-      this.hud.setCenter('', getMode(room.mode).kind === 'rounds' ? 'MORT SUBITE' : 'PROLONGATION', false);
+    const bedwars = getMode(room.mode).bedwars;
+    if (room.phase === 'sudden' && performance.now() % 2000 < 1200 && (alive || !bedwars)) {
+      this.hud.setCenter('', getMode(room.mode).kind === 'rounds' ? 'MORT SUBITE' : bedwars ? 'PLUS DE LITS' : 'PROLONGATION', false);
+      return;
+    }
+    if (bedwars && !alive && room.eliminated.includes(this.mySlot as PlayerSlot) && (this.spectating === null || performance.now() - this.diedAt < 2500)) {
+      this.hud.setCenter('ÉLIMINÉ', 'Ton lit était détruit : pas de réapparition', true);
       return;
     }
     if (!alive && this.spectating !== null && performance.now() - this.diedAt > 1800) {
@@ -2058,6 +2165,11 @@ export class Game {
       grenadesInFlight: this.gear.grenadeCount,
       trapper: this.isTrapper,
       knife: this.isKnife,
+      bedwars: this.bw ? { bases: this.bw.b, beds: this.bw.a, progress: this.bw.p, target: this.bw.t } : null,
+      bedViews: this.beds?.count ?? null,
+      bedsBroken: this.bedsBroken,
+      usePrompt: this.hud.usePromptText,
+      eliminated: this.room?.eliminated ?? [],
       slashes: this.slashes,
       seenSlashes: this.seenSlashes,
       slashing: this.viewModel.slashing,

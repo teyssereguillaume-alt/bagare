@@ -442,6 +442,26 @@ export class AudioEngine {
     ], 'triangle', 0.3);
   }
 
+  /** Bedwars : un lit vole en éclats (craquement de bois + souffle). */
+  bedBreak(pos: Vec3 | null): void {
+    const out = this.spatial(pos, pos ? 1.2 : 0.8);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, 0.5, 1.1, 'lowpass', 1400, 0.8, 200);
+    this.tone(out, t, 0.25, 'triangle', 180, 60, 0.5);
+    this.tone(out, t + 0.12, 0.2, 'square', 110, 55, 0.25);
+  }
+
+  /** Bedwars : alarme quand c'est TON lit qui tombe. */
+  bedAlarm(): void {
+    this.melody([
+      [0, 880, 0.15],
+      [0.18, 660, 0.15],
+      [0.36, 880, 0.15],
+      [0.54, 660, 0.3],
+    ], 'square', 0.18);
+  }
+
   suddenDeath(): void {
     this.melody([
       [0, 220, 0.2],

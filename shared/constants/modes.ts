@@ -1,3 +1,4 @@
+import { BEDWARS } from './bedwars';
 import { HIDESEEK } from './hideseek';
 import { HUNT } from './hunt';
 import { KNIFE } from './knife';
@@ -8,7 +9,7 @@ import { EXPLOSIVE } from './trapper';
  * règles (manches ou réapparitions, score, arme imposée, zone…).
  */
 
-export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek' | 'explosive' | 'knife';
+export type ModeId = 'classic' | 'deathmatch' | 'koth' | 'gungame' | 'snipers' | 'hunt' | 'hideseek' | 'explosive' | 'knife' | 'bedwars';
 
 export interface ModeConfig {
   id: ModeId;
@@ -62,6 +63,13 @@ export interface ModeConfig {
    * le piégeur (sans couteau) n'y est pas permis.
    */
   knife: boolean;
+  /**
+   * Bedwars (constants/bedwars.ts) : un lit par joueur sur les îles de
+   * l'Archipel. Réapparition tant que le lit est debout, élimination ensuite ;
+   * le dernier en jeu gagne. `duration` : temps avant la destruction de tous
+   * les lits ; `overtime` : temps restant ensuite.
+   */
+  bedwars: boolean;
   /** Arène imposée par le mode (identifiant), sinon celle choisie dans le salon. */
   map?: string;
   /** Nombre maximal de joueurs dans ce mode (la Chasse se joue à deux). */
@@ -95,6 +103,7 @@ const BASE = {
   hideSeek: false,
   explosive: false,
   knife: false,
+  bedwars: false,
 };
 
 export const MODES: readonly ModeConfig[] = [
@@ -212,6 +221,21 @@ export const MODES: readonly ModeConfig[] = [
     overtime: 30,
     knife: true,
     map: 'prison',
+  },
+  {
+    ...BASE,
+    id: 'bedwars',
+    name: 'Bedwars',
+    description: `Chacun son île et son lit, au-dessus du vide. Tant que ton lit est debout, tu réapparais (${BEDWARS.respawn} s) ; détruis ceux des autres en restant ${BEDWARS.breakTime} s dessus (F). Sans lit, ta prochaine mort est définitive. Tous les lits tombent à ${BEDWARS.bedsGoneAt / 60} min ; le dernier en jeu gagne.`,
+    kind: 'continuous',
+    target: 0,
+    scoreUnit: 'éliminations',
+    duration: BEDWARS.bedsGoneAt,
+    overtime: BEDWARS.duration - BEDWARS.bedsGoneAt,
+    respawn: BEDWARS.respawn,
+    medkitRespawn: 30,
+    bedwars: true,
+    map: 'sky-islands',
   },
 ];
 

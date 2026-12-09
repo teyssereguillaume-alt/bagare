@@ -3,15 +3,15 @@
 **FPS multijoueur de 2 à 5 joueurs (chacun pour soi), style cartoon 3D, jouable directement dans le navigateur, sur ordinateur comme sur téléphone et tablette.**
 
 De deux à cinq joueurs s'affrontent dans une arène miniature au choix : usine de jouets, ville,
-base spatiale, désert ou pénitencier, dans l'un des **9 modes de jeu** (duel en manches, match à
-mort, roi de la colline, course aux armes, duel de snipers, chasse au tour par tour, cache-cache, explosif,
-corps à corps au couteau). Aucune installation pour
+base spatiale, désert, pénitencier ou archipel d'îles flottantes, dans l'un des **10 modes de jeu**
+(duel en manches, match à mort, roi de la colline, course aux armes, duel de snipers, chasse au tour
+par tour, cache-cache, explosif, corps à corps au couteau, Bedwars). Aucune installation pour
 les joueurs : un lien suffit.
 
 - **Ordinateur et mobile dans la même partie** : clavier et souris sur PC, commandes
   tactiles (joystick, visée au doigt, boutons) sur téléphone et tablette
 - Salles privées avec un **code de 6 caractères** (**2 à 5 joueurs**, chacun pour soi ; la Chasse se joue à 2)
-- **5 arènes** jouables et **9 modes de jeu**, choisis dans le salon avant la partie
+- **6 arènes** jouables (dont l'Archipel, réservé au Bedwars) et **10 modes de jeu**, choisis dans le salon avant la partie
 - **5 armes** : pistolet, fusil d'assaut, fusil à pompe, sniper et lance-roquettes avec dégâts de zone
 - **Serveur autoritaire** (simulation à 60 Hz, 20 instantanés réseau/s) : tirs, munitions, rechargements, dégâts et déplacements sont vérifiés par le serveur
 - Prédiction locale (déplacements **et** tirs), réconciliation et interpolation côté client : le marqueur de touche s'affiche sans attendre le réseau
@@ -143,6 +143,7 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Lancer la grenade | G |
 | Piégeur : poser une mine | Clic gauche ou G (mode Explosif : clic gauche seulement, G lance une grenade) |
 | Corps à corps : coup de couteau | Clic gauche (maintenu : un coup toutes les 0,5 s) |
+| Bedwars : détruire un lit adverse | **F** maintenu 2 s, à côté du lit |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -172,6 +173,7 @@ passage en plein écran (taille revérifiée à chaque image).
 | Changer d'arme | Toucher l'arme dans la barre en bas de l'écran |
 | Atout de classe / grenade | Bouton **⚡** (en bas, près du tir) et bouton **💣** **en haut à droite**, loin du pouce pour éviter les lancers par mégarde (recharge affichée dessus) |
 | Cache-cache (joueur caché) | **🔄** change d'objet, **✨** lance la flashbang |
+| Bedwars : détruire un lit | Bouton **🛏️ LIT** (apparaît à côté d'un lit adverse ; le maintenir 2 s) |
 | Spectateur (K.O. à 3 ou plus) | **⤒** : joueur suivant |
 | Pause | Bouton **II** en haut à gauche (changer d'application met aussi en pause) |
 
@@ -198,6 +200,12 @@ la qualité graphique est **basse** par défaut au premier lancement sur mobile.
 | **Base spatiale** | Station en orbite, étoiles, planète à anneaux | Réacteur central animé, laboratoire à toit accessible, passerelle le long de la coque, rampe de lancement |
 | **Arène désertique** | Canyon, mesas, oasis | Pyramide à gradins et obélisque, ruines, tour de guet, arche rocheuse |
 | **Pénitencier** | Intérieur sous plafond de béton, cour centrale à ciel ouvert | Mirador au milieu de la cour grillagée (panier de basket, banc de musculation), blocs de 5 cellules à barreaux surmontés d'une coursive, réfectoire, parloir, poste de garde |
+| **Archipel** (Bedwars seulement) | Îles d'herbe flottant au-dessus d'une mer de nuages | Six îles en hexagone autour d'une île centrale (rocher, caisses, trousses), chacune avec son lit, deux caisses et un arbre ; ponts de planches vers le centre |
+
+**Archipel** : réservé au mode Bedwars (grisé dans le salon pour les autres modes, et
+refusé par le serveur). Six îles de 12 × 11 m à 30 m du centre, une île centrale
+hexagonale ; tout autour, le **vide** : une chute sous les nuages est mortelle. Les
+apparitions ne sont tirées que sur le sol des îles.
 
 **Pénitencier** : tout se passe à l'intérieur ; seul le plafond au-dessus de la cour
 est ouvert sur le ciel. Les **barreaux des cellules** et le **grillage de la cour**
@@ -299,6 +307,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
 | 💥 **Explosif** | Tout le monde est piégeur : pas d'arme, mines sans limite et grenades à volonté | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
 | 🔪 **Corps à corps** | Couteau seulement, dans le pénitencier : 3 coups éliminent, un seul dans le dos | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
+| 🛏️ **Bedwars** | Chacun son île et son lit dans l'Archipel : on réapparaît tant que son lit est debout | Dernier joueur en jeu | 7 min, puis tous les lits tombent ; 3 min encore au plus |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
   éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
@@ -382,6 +391,29 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 
   Une vie par manche, comme le duel classique ; toutes les mines disparaissent à
   chaque nouvelle manche. Trousses de soin présentes.
+- **Bedwars** (étape 1 sur 4 : îles, lits, réapparition, élimination) : se joue
+  **toujours dans l'Archipel**. Chaque joueur a son île et son **lit** (à sa couleur,
+  repéré de loin par un faisceau lumineux) ; à 2 joueurs, les îles sont opposées,
+  à 3 ou plus, réparties au mieux.
+  - **Tant que son lit est debout**, on réapparaît **5 s** après chaque mort, sur son île ;
+  - **détruire un lit adverse** : s'en approcher (2,5 m) et maintenir **F** (bouton
+    **🛏️ LIT** sur téléphone) pendant **2 s** ; une jauge s'affiche, et le moindre dégât
+    reçu l'interrompt. On ne peut pas casser son propre lit. Le propriétaire est
+    prévenu (message et alarme) ;
+  - **sans lit**, la prochaine mort est **définitive** (« FINAL » dans le fil) : le
+    joueur éliminé devient spectateur ;
+  - **le vide** : une chute tue ; elle compte pour le dernier joueur qui a touché la
+    victime dans les 10 s (« Vide » dans le fil) ;
+  - au bout de **7 min**, **tous les lits tombent** (« PLUS DE LITS ») ; la partie
+    s'arrête au plus tard 3 min après (meilleur score parmi les survivants, puis
+    dégâts) ;
+  - **le dernier joueur en jeu gagne**. Armes et classes habituelles, grenade et
+    trousses de soin (île centrale) comprises.
+
+  Prévu ensuite : pièces et boutique (étape 2), blocs à poser et casser (étape 3),
+  équipes Rouge contre Bleu (étape 4). **Provisoire** : en attendant les blocs, des
+  ponts de planches fixes relient chaque île au centre ; ils disparaîtront à
+  l'étape 3, quand les joueurs construiront leurs propres ponts.
 - **Corps à corps** : se joue **toujours dans le pénitencier** (choisir le mode
   sélectionne cette arène ; les autres sont grisées et refusées par le serveur tant
   que le mode est choisi). Chacun n'a qu'un **couteau** :
@@ -455,6 +487,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:trapper` | Classe Piégeur : pose des mines, limite de 5, visibilité, explosion, Détonation, mobile (voir §6) |
 | `npm run test:explosive` | Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté, ordinateur contre téléphone (voir §6) |
 | `npm run test:knife` | Mode Corps à corps : arène imposée, couteau, coups de face et dans le dos, ordinateur contre téléphone (voir §6) |
+| `npm run test:bedwars` | Mode Bedwars : Archipel imposé, lits, réapparition, destruction au clavier et au doigt, chute, élimination (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -484,7 +517,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**207 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**222 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -568,6 +601,16 @@ Socket.IO à un vrai serveur :
   dégâts, mur qui arrête le coup mais pas les barreaux d'une cellule, compensation de
   latence (cible replacée où l'attaquant la voyait), Blindage qui survit au coup dans
   le dos ; salon : le mode impose le pénitencier et refuse une autre arène.
+- **Bedwars** (`tests/bedwars.test.ts`, 15 tests) : Archipel (6 îles symétriques à
+  60°, apparitions et lit sur la même île, au sol ; une chute hors de l'île passe sous
+  la limite du vide ; points d'apparition tirés seulement au-dessus du sol), répartition
+  des bases selon le nombre de joueurs ; salon : arène imposée par le mode et refusée
+  aux autres modes ; dans l'arène : bases opposées à 2, lit détruit en maintenant F
+  2 s (événement envoyé), rien si la touche est relâchée, pour son propre lit ou de
+  trop loin, dégât reçu qui interrompt ; réapparition tant que le lit est debout puis
+  élimination et victoire du dernier en jeu ; partie à 3 ; chute créditée au dernier
+  tireur ; lits qui tombent à 7 min, phase « plus de lits », fin au temps ; départ
+  d'un joueur.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
@@ -695,12 +738,22 @@ suivante. Captures `70` à `73`.
 
 `npm run test:knife` joue le mode **Corps à corps** entre un ordinateur et un
 téléphone émulé : en partant de la ville miniature, choisir le mode impose le
-pénitencier chez les deux joueurs (les 4 autres arènes grisées) et grise le piégeur ;
+pénitencier chez les deux joueurs (les autres arènes grisées) et grise le piégeur ;
 en jeu, couteau en main pour les deux (HUD « COUTEAU », ni armes ni grenade) ; trois
 clics d'Alice éliminent Bob (34 PV par coup, geste vu par Bob, fil « [Couteau] ») ;
 manche suivante, un seul coup dans le dos (« DANS LE DOS ») ; sur le téléphone, bouton
 « COUP » qui blesse Alice, sans visée, rechargement ni grenade ; la touche G ne lance
 rien. Captures `80` à `84`.
+
+`npm run test:bedwars` joue le mode **Bedwars** entre un ordinateur et un téléphone
+émulé : en mode classique, l'Archipel est grisé ; choisir Bedwars l'impose chez les
+deux joueurs (les autres arènes grisées) et affiche les règles ; en jeu, deux lits,
+bases opposées, chacun sur son île, HUD « Ton lit est debout » ; Bob tué réapparaît au
+bout de 5 s sur son île ; Alice, à côté du lit de Bob, voit l'invite « Maintiens F :
+détruire le lit de Bob », la jauge monte et le lit disparaît chez les deux (Bob
+prévenu) ; sur le téléphone, le bouton « 🛏️ LIT » détruit le lit d'Alice ; Bob, touché
+par Alice puis tombé dans le vide, est éliminé (« Vide • FINAL », point pour Alice) ;
+Alice gagne (« Dernier joueur encore en jeu »). Captures `90` à `98`.
 
 ```bash
 npm install --no-save playwright
@@ -715,6 +768,7 @@ npm run test:mobile
 npm run test:trapper
 npm run test:explosive
 npm run test:knife
+npm run test:bedwars
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -838,10 +892,10 @@ duel-zone/
 │       ├── networking/        Événements Socket.IO, sessions, boucle de ticks
 │       └── security/          Validation, limitation de débit, origines
 ├── shared/                    Code commun client + serveur
-│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), couteau (knife.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
+│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), couteau (knife.ts), Bedwars (bedwars.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
 │   ├── types/protocol.ts      Protocole réseau typé
 │   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts, coup de couteau melee.ts)
-│   └── maps/                  Les 5 arènes, terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
+│   └── maps/                  Les 6 arènes (dont l'Archipel du Bedwars, skyIslands.ts), terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
 ├── tests/                     Tests Vitest + robot client
 ├── scripts/                   Build serveur, test navigateur, création du ZIP
 ├── render.yaml                Blueprint Render
@@ -1017,6 +1071,10 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   latence, un joueur peut être touché juste après avoir reculé (comme pour les tirs).
   L'équilibre (34 dégâts, 0,5 s, coup dans le dos mortel, Camouflage permis) n'a été
   testé que par des robots.
+- Bedwars : seule l'étape 1 est faite (pas encore de pièces, de boutique, de blocs ni
+  d'équipes) ; les ponts fixes vers le centre sont provisoires. Destruction du lit à
+  la touche F (pas au tir). L'équilibre (5 s de réapparition, 2 s pour casser un lit,
+  7 min) n'a été testé que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

@@ -2,6 +2,7 @@
  * Interface de combat : vie, munitions, arme, rechargement, viseur, scores,
  * chronomètre, manche, notifications, connexion de l'adversaire.
  */
+import { VOID_NAME, VOID_WEAPON } from '@shared/constants/bedwars';
 import { getClass, type ClassId } from '@shared/constants/classes';
 import { GRENADE, MAX_HEALTH } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
@@ -54,6 +55,8 @@ export interface HudGear {
 
 interface ScoreBoxEls {
   box: HTMLDivElement;
+  /** Bedwars : état du lit du joueur (debout, détruit, éliminé). */
+  bed: HTMLSpanElement;
   name: HTMLSpanElement;
   sc: HTMLSpanElement;
   conn: HTMLSpanElement;
@@ -119,6 +122,12 @@ export class HUD {
   private modeInfoKey = '';
   private readonly zoneMarker: HTMLDivElement;
   private readonly zoneDist: HTMLSpanElement;
+  /** Bedwars : invite à détruire un lit (touche F) et jauge de progression. */
+  private readonly usePrompt: HTMLDivElement;
+  private readonly useText: HTMLSpanElement;
+  private readonly useFill: HTMLDivElement;
+  private useKey = '';
+  private bedsKey = '';
   private state: RoomStateDTO | null = null;
   private lastHp = MAX_HEALTH;
   private centerKey = '';
@@ -133,9 +142,10 @@ export class HUD {
       const sc = h('span', { class: 'sc' }, '0');
       const conn = h('span', { class: 'conn', title: 'Connexion' });
       const pips = h('div', { class: 'pips' });
-      const mid = h('div', {}, name, pips);
+      const bed = h('span', { class: 'bed-state hidden' });
+      const mid = h('div', {}, h('div', { class: 'nm-row' }, bed, name), pips);
       const box = h('div', { class: `score-box p${slot}` }, conn, mid, sc);
-      return { box, name, sc, conn, pips, mid };
+      return { box, bed, name, sc, conn, pips, mid };
     });
     this.sideL = h('div', { class: 'score-side left' });
     this.sideR = h('div', { class: 'score-side right' });
@@ -188,6 +198,9 @@ export class HUD {
     this.spectate = h('div', { class: 'spectate hidden' });
     this.zoneDist = h('span', { class: 'zm-dist' });
     this.zoneMarker = h('div', { class: 'zone-marker hidden' }, h('span', { class: 'zm-icon' }, '👑'), this.zoneDist);
+    this.useText = h('span', { class: 'use-text' });
+    this.useFill = h('div', { class: 'use-fill' });
+    this.usePrompt = h('div', { class: 'use-prompt hidden' }, this.useText, h('div', { class: 'use-bar' }, this.useFill));
     this.overlay = h('div', { class: 'ability-overlay' });
     this.healFlash = h('div', { class: 'heal-flash' });
     this.abilityName = h('span', { class: 'ab-name' });
@@ -212,6 +225,7 @@ export class HUD {
       this.crosshair,
       this.hitmarker,
       this.reloadBox,
+      this.usePrompt,
       this.blindfold,
       this.flashed,
       (this.hudTop = h('div', { class: 'hud-top' }, this.sideL, this.timerBox, this.sideR)),
@@ -323,6 +337,7 @@ export class HUD {
     }
     const mode = getMode(s.mode);
     if (mode.kind === 'rounds') this.roundLabel.textContent = s.phase === 'sudden' ? 'MORT SUBITE' : `Manche ${Math.max(1, s.round)}`;
+    else if (mode.bedwars) this.roundLabel.textContent = s.phase === 'sudden' ? 'PLUS DE LITS' : 'Lits debout';
     else this.roundLabel.textContent = s.phase === 'sudden' ? 'PROLONGATION' : mode.name;
     this.timerBox.classList.toggle('sudden', s.phase === 'sudden');
   }
@@ -438,6 +453,47 @@ export class HUD {
     this.modeInfo.textContent = text ?? '';
   }
 
+  /**
+   * Bedwars : invite sous le viseur quand un lit adverse est à portée (null :
+   * masquée) et jauge de destruction (0 à 1).
+   */
+  setUsePrompt(text: string | null, progress = 0, color = ''): void {
+    const p = Math.round(Math.max(0, Math.min(1, progress)) * 100);
+    const key = `${text}|${p}|${color}`;
+    if (key === this.useKey) return;
+    this.useKey = key;
+    this.usePrompt.classList.toggle('hidden', text === null);
+    this.usePrompt.classList.toggle('active', p > 0);
+    if (text === null) return;
+    this.useText.textContent = text;
+    this.useFill.style.transform = `scaleX(${p / 100})`;
+    this.usePrompt.style.setProperty('--bed', color);
+  }
+
+  get usePromptText(): string | null {
+    return this.usePrompt.classList.contains('hidden') ? null : this.useText.textContent;
+  }
+
+  /**
+   * Bedwars : état du lit de chaque joueur dans le tableau des scores (null :
+   * pas de Bedwars). `beds[i]` : 1 debout, 0 détruit ; `out` : éliminés.
+   */
+  setBeds(beds: readonly number[] | null, out: readonly number[] = []): void {
+    const key = beds ? `${beds.join(',')}|${out.join(',')}` : '';
+    if (key === this.bedsKey) return;
+    this.bedsKey = key;
+    this.boxes.forEach((b, i) => {
+      b.bed.classList.toggle('hidden', !beds);
+      if (!beds) return;
+      const gone = out.includes(i);
+      const up = beds[i] === 1;
+      b.bed.textContent = gone ? '💀' : up ? '🛏️' : '❌';
+      b.bed.title = gone ? 'Éliminé' : up ? 'Lit debout : réapparaît' : 'Lit détruit : prochaine mort définitive';
+      b.bed.className = `bed-state${gone ? ' out' : up ? ' up' : ' broken'}`;
+      b.box.classList.toggle('eliminated', gone);
+    });
+  }
+
   /** Repère de la zone à l'écran (coordonnées en pixels), bord de l'écran si elle est hors champ. */
   setZoneMarker(pos: { x: number; y: number; edge: boolean } | null, dist = 0, tone: 'neutral' | 'mine' | 'foe' | 'alert' = 'neutral'): void {
     if (!pos) {
@@ -551,14 +607,23 @@ export class HUD {
 
   feed(ev: KillFeedEvent, names: readonly string[]): void {
     const knife = ev.weapon === KNIFE.weaponId;
-    const wp = knife ? KNIFE.name : ev.weapon === GRENADE.weaponId ? GRENADE.name : ev.weapon === MINE.weaponId ? MINE.name : (WEAPONS[ev.weapon]?.name ?? '');
-    // Couteau : le drapeau « tête » signale un coup dans le dos.
-    const special = ev.headshot ? (knife ? ' • DANS LE DOS' : ' • TÊTE') : '';
+    const wp = knife
+      ? KNIFE.name
+      : ev.weapon === GRENADE.weaponId
+        ? GRENADE.name
+        : ev.weapon === MINE.weaponId
+          ? MINE.name
+          : ev.weapon === VOID_WEAPON
+            ? VOID_NAME
+            : (WEAPONS[ev.weapon]?.name ?? '');
+    // Couteau : le drapeau « tête » signale un coup dans le dos. Bedwars : élimination définitive.
+    const special = (ev.headshot ? (knife ? ' • DANS LE DOS' : ' • TÊTE') : '') + (ev.final ? ' • FINAL' : '');
     const victim = h('span', { class: `a${ev.victim}` }, names[ev.victim] ?? '?');
+    const alone = ev.weapon === VOID_WEAPON ? `est tombé dans le vide${ev.final ? ' • FINAL' : ''}` : `s’est auto-éliminé${ev.final ? ' • FINAL' : ''}`;
     const row =
       ev.killer === null || ev.killer === ev.victim
-        ? h('div', { class: 'kf' }, victim, h('span', { class: 'wp' }, 's’est auto-éliminé'))
-        : h('div', { class: 'kf' }, h('span', { class: `a${ev.killer}` }, names[ev.killer] ?? '?'), h('span', { class: 'wp' }, `[${wp}${special}]`), victim);
+        ? h('div', { class: `kf${ev.final ? ' final' : ''}` }, victim, h('span', { class: 'wp' }, alone))
+        : h('div', { class: `kf${ev.final ? ' final' : ''}` }, h('span', { class: `a${ev.killer}` }, names[ev.killer] ?? '?'), h('span', { class: 'wp' }, `[${wp}${special}]`), victim);
     this.killfeed.prepend(row);
     while (this.killfeed.children.length > 4) this.killfeed.lastElementChild?.remove();
     setTimeout(() => row.remove(), 6000);
@@ -577,6 +642,7 @@ export class HUD {
     this.setCenter('', '', false);
     this.setBlindfold(null);
     this.setSpectating(null);
+    this.setUsePrompt(null);
   }
 }
 

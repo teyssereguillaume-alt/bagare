@@ -37,8 +37,10 @@ export const KEY = {
   ability: 1024,
   /** Piégeur : pose d'une mine (clic ou bouton MINE, converti par le client). */
   mine: 2048,
+  /** Bedwars : détruire le lit visé (touche F, maintenue). */
+  use: 4096,
 } as const;
-export const KEY_MASK = 4095;
+export const KEY_MASK = 8191;
 
 /** Commande d'entrée produite à chaque pas de simulation (60 Hz). */
 export interface InputCmd {
@@ -95,11 +97,16 @@ export interface RoomStateDTO {
   /** Vainqueur du match ; -1 : match nul. */
   matchWinner: PlayerSlot | -1 | null;
   matchEndReason: MatchEndReason | null;
+  /** Bedwars : joueurs éliminés pour de bon (lit détruit puis mort). */
+  eliminated: PlayerSlot[];
   serverTime: number;
 }
 
-/** score : score atteint ; timeout : meilleur score à la fin du temps ; damage : départage aux dégâts infligés. */
-export type MatchEndReason = 'score' | 'timeout' | 'damage' | 'draw' | 'forfeit';
+/**
+ * score : score atteint ; timeout : meilleur score à la fin du temps ; damage : départage aux dégâts infligés ;
+ * lastStanding : dernier joueur en jeu (Bedwars).
+ */
+export type MatchEndReason = 'score' | 'timeout' | 'damage' | 'draw' | 'forfeit' | 'lastStanding';
 
 /**
  * Cache-cache : `found` le chercheur a trouvé le joueur caché ; `escaped` le
@@ -219,6 +226,8 @@ export interface Snapshot {
   sp?: [number, number];
   /** Mode Chasse (null dans les autres modes). */
   hunt: HuntSnap | null;
+  /** Bedwars (absent dans les autres modes). */
+  bw?: BedwarsSnap;
   /** Cache-cache (null dans les autres modes). */
   hs: HideSeekSnap | null;
 }
@@ -375,11 +384,31 @@ export interface ExplosionEvent {
   radius: number;
 }
 
+/** Bedwars : état des lits, envoyé à chaque joueur. */
+export interface BedwarsSnap {
+  /** Base (index dans `map.bases`) de chaque emplacement, -1 : aucune. */
+  b: number[];
+  /** Lit de chaque emplacement : 1 debout, 0 détruit (ou pas de base). */
+  a: number[];
+  /** Destinataire : avancement de la destruction du lit qu'il vise (0 à 1). */
+  p: number;
+  /** Emplacement du lit visé par le destinataire (-1 : aucun lit adverse à portée). */
+  t: number;
+}
+
+/** Bedwars : un lit vient d'être détruit (`by` null : tous les lits tombent à la fin du temps). */
+export interface BedEvent {
+  owner: PlayerSlot;
+  by: PlayerSlot | null;
+}
+
 export interface KillFeedEvent {
   killer: PlayerSlot | null;
   victim: PlayerSlot;
   weapon: number;
   headshot: boolean;
+  /** Bedwars : élimination définitive (la victime n'avait plus de lit). */
+  final?: boolean;
 }
 
 export type AckResult<T = unknown> =
@@ -431,4 +460,5 @@ export interface ServerToClientEvents {
   hint: (ev: HintEvent) => void;
   flash: (ev: FlashEvent) => void;
   slash: (ev: SlashEvent) => void;
+  bed: (ev: BedEvent) => void;
 }

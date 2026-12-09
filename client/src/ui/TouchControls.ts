@@ -26,9 +26,11 @@ export interface TouchButtons {
   ability: { icon: string; label: string; ready: boolean; fill: number } | null;
   /** Grenade (ou flashbang) : nombre restant (null : illimité), ou null si absent. */
   grenade: { icon: string; count: number | null; ready: boolean; label?: string } | null;
+  /** Bedwars : bouton « LIT » (à maintenir) quand un lit adverse est à portée. */
+  use?: boolean;
 }
 
-type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade';
+type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade' | 'use';
 
 export class TouchControls {
   readonly el: HTMLDivElement;
@@ -51,6 +53,8 @@ export class TouchControls {
   /** Doigts qui orientent la caméra (zone de droite ou bouton de tir) : dernière position. */
   private readonly lookers = new Map<number, { x: number; y: number }>();
   private readonly firing = new Set<number>();
+  /** Bedwars : doigts posés sur le bouton « LIT ». */
+  private readonly using = new Set<number>();
   private aimOn = false;
   private layoutKey = '';
   /** Nombre d'appuis (diagnostic des tests). */
@@ -77,6 +81,7 @@ export class TouchControls {
       reload: btn('reload', h('span', { class: 't-ico' }, '↻')),
       ability: btn('ability', this.abilityFill, this.abilityIcon, this.abilityLabel),
       grenade: btn('grenade', this.grenadeIcon, this.grenadeCount),
+      use: btn('use off', h('span', { class: 't-ico' }, '🛏️'), h('span', { class: 't-lbl' }, 'LIT')),
     };
     const pause = h('div', { class: 't-btn pause', role: 'button', 'aria-label': 'Pause' }, h('span', { class: 't-ico' }, 'II'));
     this.el = h('div', { class: 'touch-ui hidden' }, this.moveZone, this.lookZone, this.stickBase, ...Object.values(this.buttons), pause);
@@ -110,6 +115,21 @@ export class TouchControls {
       this.count('aim');
       this.sync();
     });
+    // Bedwars : détruire un lit en gardant le doigt sur « LIT ».
+    this.buttons.use.addEventListener('pointerdown', (e) => {
+      if (this.buttons.use.classList.contains('off')) return;
+      this.capture(this.buttons.use, e);
+      e.stopPropagation();
+      this.using.add(e.pointerId);
+      this.count('use');
+      this.sync();
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      this.buttons.use.addEventListener(ev, (e) => {
+        this.using.delete(e.pointerId);
+        this.sync();
+      });
+    }
     this.press(this.buttons.jump, () => this.tap('jump'));
     this.press(this.buttons.reload, () => this.tap('reload'));
     this.press(this.buttons.ability, () => this.tap('ability'));
@@ -146,6 +166,7 @@ export class TouchControls {
     this.stick = { x: 0, y: 0 };
     this.lookers.clear();
     this.firing.clear();
+    this.using.clear();
     this.aimOn = false;
     this.placeStick();
     this.sync();
@@ -180,6 +201,11 @@ export class TouchControls {
       this.firing.clear();
       this.sync();
     }
+    this.buttons.use.classList.toggle('off', !b.use);
+    if (!b.use && this.using.size > 0) {
+      this.using.clear();
+      this.sync();
+    }
     this.buttons.ability.classList.toggle('off', !b.ability);
     if (b.ability) {
       this.abilityIcon.textContent = b.ability.icon;
@@ -196,8 +222,8 @@ export class TouchControls {
   }
 
   /** État interne (tests de bout en bout). */
-  debug(): { stick: { x: number; y: number }; lookers: number; firing: boolean; aim: boolean; taps: Record<string, number> } {
-    return { stick: { ...this.stick }, lookers: this.lookers.size, firing: this.firing.size > 0, aim: this.aimOn, taps: { ...this.taps } };
+  debug(): { stick: { x: number; y: number }; lookers: number; firing: boolean; using: boolean; aim: boolean; taps: Record<string, number> } {
+    return { stick: { ...this.stick }, lookers: this.lookers.size, firing: this.firing.size > 0, using: this.using.size > 0, aim: this.aimOn, taps: { ...this.taps } };
   }
 
   // ------------------------------------------------------------------ interne
@@ -278,8 +304,10 @@ export class TouchControls {
     let bits = stickToKeys(this.stick.x, this.stick.y);
     if (this.firing.size > 0) bits |= KEY.fire;
     if (this.aimOn) bits |= KEY.aim;
+    if (this.using.size > 0) bits |= KEY.use;
     this.input.setTouchHeld(bits);
     this.buttons.fire.classList.toggle('down', this.firing.size > 0);
+    this.buttons.use.classList.toggle('down', this.using.size > 0);
     this.buttons.aim.classList.toggle('on', this.aimOn);
   }
 }

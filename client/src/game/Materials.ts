@@ -709,3 +709,57 @@ export function decalTexture(type: string): THREE.CanvasTexture {
     }
   });
 }
+
+/** Herbe des îles de l'Archipel : vert tendre, touffes plus claires et plus sombres. */
+export function grassTexture(): THREE.CanvasTexture {
+  return canvasTexture('grass', 256, 256, (ctx) => {
+    const r = rng(83);
+    ctx.fillStyle = '#7ccf5a';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 60; i++) {
+      ctx.fillStyle = r() < 0.5 ? 'rgba(160,230,110,0.35)' : 'rgba(60,140,50,0.25)';
+      ctx.beginPath();
+      ctx.ellipse(r() * 256, r() * 256, 8 + r() * 22, 6 + r() * 14, r() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(50,120,40,0.55)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 260; i++) {
+      const x = r() * 256;
+      const y = r() * 256;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (r() - 0.5) * 4, y - 4 - r() * 5);
+      ctx.stroke();
+    }
+    // Quelques fleurs
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = ['#fff3b0', '#ffffff', '#ffafcc'][i % 3]!;
+      ctx.beginPath();
+      ctx.arc(r() * 256, r() * 256, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+/** Terre et roche sous les îles (couches brunes). */
+export function earthTexture(): THREE.CanvasTexture {
+  return canvasTexture('earth', 256, 256, (ctx) => {
+    const r = rng(89);
+    const bands = ['#8d6748', '#7a583c', '#9a7452', '#6e4f36'];
+    let y = 0;
+    let k = 0;
+    while (y < 256) {
+      const hgt = 20 + Math.floor(r() * 30);
+      ctx.fillStyle = bands[k++ % bands.length]!;
+      ctx.fillRect(0, y, 256, hgt);
+      y += hgt;
+    }
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = r() < 0.5 ? 'rgba(180,170,160,0.5)' : 'rgba(60,40,25,0.35)';
+      ctx.beginPath();
+      ctx.ellipse(r() * 256, r() * 256, 3 + r() * 9, 2 + r() * 6, r() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}

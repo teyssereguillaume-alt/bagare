@@ -83,13 +83,13 @@ try {
     return m.some((x) => x === 'Pénitencier:sel') ? m : null;
   }, 5000);
   const mapsB: string[] = await mapsOf(B);
-  const lockedOk = (m: string[] | null) => !!m && m.filter((x) => x.endsWith(':off')).length === 4 && m.includes('Pénitencier:sel');
+  const lockedOk = (m: string[] | null) => !!m && m.filter((x) => x.endsWith(':on')).length === 0 && m.includes('Pénitencier:sel');
   const trapperOff = await A.p.evaluate(() => document.querySelector('.class-card[data-class="trapper"]')!.classList.contains('unavailable'));
   const note = await text(A, '.lobby .muted.small');
   await A.p.locator('.map-card', { hasText: 'Pénitencier' }).scrollIntoViewIfNeeded();
   await A.p.screenshot({ path: `${SHOTS}/80-couteau-salon.png` });
   check(
-    'Salon : « Corps à corps » choisi (synchronisé), arène imposée : pénitencier, les 4 autres grisées ; piégeur grisé ; règles affichées',
+    'Salon : « Corps à corps » choisi (synchronisé), arène imposée : pénitencier, les autres grisées ; piégeur grisé ; règles affichées',
     !!synced && room.mapId === 'prison' && lockedOk(mapsA) && lockedOk(mapsB) && trapperOff && note.includes('Corps à corps') && note.includes('dans le dos'),
     `${room.mapId} • ${mapsA?.join(' ')} • ${note.slice(0, 60)}`,
   );

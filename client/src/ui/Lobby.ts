@@ -8,7 +8,8 @@ import { EXPLOSIVE, MINE } from '@shared/constants/trapper';
 import { GRENADE } from '@shared/constants/game';
 import { keyLabel } from './keys';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
-import { MAP_LIST } from '@shared/maps';
+import { LOBBY_MAPS, MAPS } from '@shared/maps';
+import { BEDWARS } from '@shared/constants/bedwars';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
 import { SLOTS } from '@shared/types/protocol';
 import { h } from './dom';
@@ -48,7 +49,7 @@ export class Lobby {
     });
     this.hint = h('p', { class: 'muted' });
     const maps = h('div', { class: 'map-picker', role: 'radiogroup', 'aria-label': 'Arène' });
-    for (const m of MAP_LIST) {
+    for (const m of LOBBY_MAPS) {
       const card = h(
         'button',
         { class: `map-card style-${m.style}`, role: 'radio', 'aria-checked': 'false', title: m.description },
@@ -220,10 +221,17 @@ export class Lobby {
       const on = id === s.mapId;
       card.classList.toggle('selected', on);
       card.setAttribute('aria-checked', on ? 'true' : 'false');
-      const off = !!fixedMap && id !== fixedMap;
+      // Arène réservée à un mode (Archipel : Bedwars) : grisée dans les autres modes.
+      const only = MAPS[id]?.modeOnly;
+      const reserved = !!only && only !== s.mode;
+      const off = (!!fixedMap && id !== fixedMap) || reserved;
       card.classList.toggle('locked', off);
       card.disabled = off;
-      card.title = off ? `Le mode « ${getMode(s.mode).name} » se joue dans l’arène imposée` : '';
+      card.title = reserved
+        ? `Arène réservée au mode « ${getMode(only as ModeId).name} »`
+        : off
+          ? `Le mode « ${getMode(s.mode).name} » se joue dans l’arène imposée`
+          : '';
     }
     const members = SLOTS.filter((i) => s.players[i]);
     const count = members.length;
@@ -262,7 +270,9 @@ export class Lobby {
           ? 'Mode Explosif : tout le monde joue le piégeur'
           : `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}`;
     }
-    if (mode.knife) {
+    if (mode.bedwars) {
+      this.gearNote.textContent = `Bedwars, dans l’Archipel (arène imposée) : chacun a son île et son lit. Tant que ton lit est debout, tu réapparais ${BEDWARS.respawn} s après chaque mort ; sinon, la mort est définitive. Pour détruire un lit adverse, approche-toi et maintiens ${keyLabel.use()} pendant ${BEDWARS.breakTime} s (un dégât reçu interrompt). Gare au vide : une chute compte pour le dernier joueur qui t’a touché. À ${Math.round(BEDWARS.bedsGoneAt / 60)} min, tous les lits tombent ; le dernier en jeu gagne.`;
+    } else if (mode.knife) {
       this.gearNote.textContent = `Corps à corps : couteau seulement, dans le pénitencier (arène imposée). ${keyLabel.fire()} : coup de couteau (portée ${fr(KNIFE.range)} m, ${fr(KNIFE.cooldown)} s entre deux coups) ; ${Math.ceil(100 / KNIFE.damage)} coups éliminent, un seul dans le dos. Pas de grenade ; les trousses de soin restent. Atouts de classe permis, sauf le piégeur (il n’a pas de couteau) : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.`;
     } else if (mode.explosive) {
       this.gearNote.textContent = `Mode Explosif : tout le monde joue le piégeur, sans arme. ${keyLabel.mineExplosive()} pose une mine (sans limite, au sol ou sur un mur) ; ${keyLabel.grenade()} lance une grenade, à volonté (${fr(EXPLOSIVE.grenadeDelay)} s entre deux lancers). Les mines s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m (toi compris) et disparaissent à chaque manche. Atout ${keyLabel.ability()} : Détonation de toutes tes mines.`;
@@ -299,7 +309,7 @@ export class Lobby {
   }
 }
 
-const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈', explosive: '💥', knife: '🔪' };
+const MODE_ICON: Record<ModeId, string> = { classic: '⚔️', deathmatch: '💀', koth: '👑', gungame: '🔫', snipers: '🎯', hunt: '🦌', hideseek: '🙈', explosive: '💥', knife: '🔪', bedwars: '🛏️' };
 
 const CLASS_ICON: Record<ClassId, string> = { stealth: '👻', support: '📡', action: '🛡️', trapper: '🧨' };
 

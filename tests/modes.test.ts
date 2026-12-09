@@ -93,10 +93,11 @@ function setup(mode: ModeId, mapId = 'toy-factory') {
 }
 
 describe('choix du mode', () => {
-  it('neuf modes définis, cohérents', () => {
-    expect(MODES.map((m) => m.id)).toEqual(['classic', 'deathmatch', 'koth', 'gungame', 'snipers', 'hunt', 'hideseek', 'explosive', 'knife']);
+  it('dix modes définis, cohérents', () => {
+    expect(MODES.map((m) => m.id)).toEqual(['classic', 'deathmatch', 'koth', 'gungame', 'snipers', 'hunt', 'hideseek', 'explosive', 'knife', 'bedwars']);
     for (const m of MODES) {
-      expect(m.target).toBeGreaterThan(0);
+      // Bedwars : pas de score à atteindre (le dernier en jeu gagne).
+      if (!m.bedwars) expect(m.target).toBeGreaterThan(0);
       expect(m.duration).toBeGreaterThan(0);
       if (m.weaponOrder.length) expect(m.target).toBe(m.weaponOrder.length * m.killsPerWeapon);
     }

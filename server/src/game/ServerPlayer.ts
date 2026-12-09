@@ -38,6 +38,14 @@ export class ServerPlayer {
   ghost: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
   /** Distance au sol accumulée pour les bruits de pas du radar. */
   radarStep = 0;
+  /** Bedwars : lit en cours de destruction (emplacement de son propriétaire, -1 : aucun) et temps passé dessus (s). */
+  breakTarget = -1;
+  breakT = 0;
+  /** Heure serveur de la dernière entrée traitée (une touche maintenue n'est prise en compte que si le joueur envoie encore ses entrées). */
+  lastInputAt = 0;
+  /** Dernier adversaire qui a touché ce joueur et quand (heure serveur) : crédit d'une chute dans le vide. */
+  lastHitBy: PlayerSlot | null = null;
+  lastHitAt = 0;
   /** Chasse : dernière position montrée à l'adversaire quand la proie était visible. */
   huntSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
 
