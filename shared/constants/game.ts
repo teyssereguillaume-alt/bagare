@@ -5,7 +5,7 @@
  */
 
 export const GAME_NAME = 'DUEL ZONE';
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 
 // ---- Réseau / simulation -------------------------------------------------
 /** Fréquence d'envoi des instantanés réseau (ticks / seconde). */
@@ -141,6 +141,7 @@ export const RATE_LIMITS = {
   room: { perSecond: 4, burst: 8 },
   ping: { perSecond: 3, burst: 6 },
   shop: { perSecond: 6, burst: 10 },
+  resync: { perSecond: 1, burst: 3 },
 } as const;
 
 // ---- Délais de session -------------------------------------------------------------

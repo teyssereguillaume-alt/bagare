@@ -5,16 +5,20 @@
  * dernier attaquant, destruction de tous les lits à la fin du temps.
  * Étape 2 : pièces (forges, forge centrale, récompenses), marchand et boutique,
  * armure, achats perdus à la mort.
+ * Étape 3 : blocs (pose sur la grille, ponts, casse par les armes et les
+ * explosions, envoi des modifications aux clients).
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BEDWARS, ECONOMY, SHOP_ITEMS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
 import { DEFAULT_CLASS, effectiveClass } from '@shared/constants/classes';
 import { WEAPONS } from '@shared/constants/weapons';
-import { CENTER_TO_FEET, EYE_HEIGHT, SIM_DT } from '@shared/constants/game';
+import { CENTER_TO_FEET, EYE_HEIGHT, GRENADE, SIM_DT } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
 import { MAPS, getMap } from '@shared/maps';
 import { SKY_ISLANDS } from '@shared/maps/skyIslands';
 import { PhysicsWorld, initPhysics } from '@shared/sim/physicsWorld';
+import { BLOCK, BLOCK_TYPES, STONE, WOOL, applyBlockDelta, cellKey, findBlockCell, keyCell, unpackBlock } from '@shared/sim/blocks';
+import { CENTER_APOTHEM } from '@shared/maps/skyIslands';
 import { pointBoxDistance, spawnCandidates } from '@shared/sim/spawnGrid';
 import { createSimState } from '@shared/sim/state';
 import { stepPlayer } from '@shared/sim/step';
@@ -39,12 +43,23 @@ function setup(n = 2) {
   const snaps: (Snapshot | null)[] = slots.map(() => null);
   const beds: BedEvent[] = [];
   const feed: KillFeedEvent[] = [];
+  /** Copie des blocs tenue par chaque client (comme le jeu : modifications appliquées à chaque instantané). */
+  const seen = slots.map(() => ({ blocks: new Map<number, number>(), rev: -1, resyncs: 0 }));
   for (const slot of slots) {
     room.addMember(`jeton-${slot}`, NAMES[slot]!, {
       id: `s${slot}`,
       emit: ((ev: string, payload: unknown) => {
         if (ev === 'room:state') states[slot] = payload as RoomStateDTO;
-        if (ev === 'snap') snaps[slot] = payload as Snapshot;
+        if (ev === 'snap') {
+          snaps[slot] = payload as Snapshot;
+          const bk = (payload as Snapshot).bw?.bk;
+          const view = seen[slot]!;
+          if (bk) {
+            const r = applyBlockDelta(view.blocks, view.rev, bk);
+            if (r === null) view.resyncs++;
+            else view.rev = r;
+          }
+        }
         if (slot === 0 && ev === 'bed') beds.push(payload as BedEvent);
         if (slot === 0 && ev === 'feed') feed.push(payload as KillFeedEvent);
         return true;
@@ -88,7 +103,7 @@ function setup(n = 2) {
   };
   // Fin du compte à rebours : le combat commence.
   until(() => room.phase === 'playing');
-  return { room, arena, states, snaps, beds, feed, tick, until, place, besideBed, hurt, slots, get now() { return now; } };
+  return { room, arena, states, snaps, beds, feed, seen, tick, until, place, besideBed, hurt, slots, get now() { return now; } };
 }
 
 describe('Archipel (arène du Bedwars)', () => {
@@ -142,7 +157,7 @@ describe('Archipel (arène du Bedwars)', () => {
   it('apparitions aléatoires seulement au-dessus du sol (jamais dans le vide)', () => {
     const world = new PhysicsWorld(map);
     const cands = spawnCandidates(map);
-    expect(cands.length).toBeGreaterThan(20);
+    expect(cands.length).toBeGreaterThanOrEqual(12);
     for (const c of cands) {
       const down = world.raycast([c[0], c[1], c[2]], [0, -1, 0], 3);
       expect(down, `(${c[0]}, ${c[2]})`).not.toBeNull();
@@ -358,8 +373,8 @@ describe('Bedwars : pièces et boutique', () => {
   };
   const forgeOf = (t: ReturnType<typeof setup>, slot: PlayerSlot) => SKY_ISLANDS.bases![t.arena().bases[slot]!]!.forge;
 
-  it('catalogue : 8 articles, prix positifs, armes débloquées valides', () => {
-    expect(SHOP_ITEMS).toHaveLength(8);
+  it('catalogue : 10 articles, prix positifs, armes débloquées valides', () => {
+    expect(SHOP_ITEMS).toHaveLength(10);
     for (const i of SHOP_ITEMS) {
       expect(i.price).toBeGreaterThan(0);
       expect(i.weapon).toBeLessThan(WEAPONS.length);
@@ -514,5 +529,279 @@ describe('Bedwars : pièces et boutique', () => {
     t.until(() => false, ECONOMY.forgeEvery * TIME_SCALE * 4);
     expect(a.forges[b2]).toBe(0);
     expect(a.forges[a.bases[0]!]).toBeGreaterThan(0);
+  });
+});
+
+describe('Bedwars : blocs', () => {
+  /** Joueur au bord intérieur de sa base, face à l'île centrale. */
+  const atInnerEdge = (t: ReturnType<typeof setup>, slot: PlayerSlot, back = 0.6) => {
+    const def = SKY_ISLANDS.bases![t.arena().bases[slot]!]!;
+    const phi = def.spawn.yaw;
+    const r = 30 - 11 / 2 + back;
+    t.place(slot, Math.sin(phi) * r, Math.cos(phi) * r, phi);
+  };
+  /** Commandes : rien pour les autres, `k` pour `slot`. */
+  const only = (slot: PlayerSlot, c: Partial<InputCmd>) => [0, 1, 2].map((s) => (s === slot ? c : null));
+
+  it('clés de case, paliers de fissures, modifications manquées', () => {
+    for (const c of [[0, 0, 0], [-64, -8, 63], [63, 14, -64], [5, -1, -17]] as const) {
+      expect(keyCell(cellKey(c[0], c[1], c[2]))).toEqual([...c]);
+    }
+    expect(BLOCK_TYPES[WOOL]!.hp).toBeLessThan(BLOCK_TYPES[STONE]!.hp);
+    const m = new Map<number, number>();
+    expect(applyBlockDelta(m, -1, { from: -1, r: 3, full: 1, o: [10, 0, 11, 4] })).toBe(3);
+    expect([...m.keys()]).toEqual([10, 11]);
+    expect(applyBlockDelta(m, 3, { from: 3, r: 4, o: [10, -1] })).toBe(4);
+    expect(m.has(10)).toBe(false);
+    // Révision sautée : le client doit redemander la liste complète.
+    expect(applyBlockDelta(m, 4, { from: 6, r: 7, o: [12, 0] })).toBeNull();
+    expect(m.has(12)).toBe(false);
+  });
+
+  it('un bloc arrête les balles et porte un joueur ; retiré, il ne bloque plus rien', () => {
+    const world = new PhysicsWorld(SKY_ISLANDS);
+    const key = cellKey(0, -1, 16);
+    // Dans le vide entre une base et l'île centrale.
+    expect(world.raycast([0.5, 3, 16.5], [0, -1, 0], 6)).toBeNull();
+    world.addBlock(key);
+    const hit = world.raycast([0.5, 3, 16.5], [0, -1, 0], 6);
+    expect(hit?.block).toBe(key);
+    expect(hit?.dist).toBeCloseTo(3, 3);
+    expect(world.pointInside([0.5, -0.5, 16.5])).toBe(true);
+    expect(world.lineOfSight([0.5, -0.5, 14], [0.5, -0.5, 19])).toBe(false);
+    const s = createSimState(0.5, 2, 16.5, 0);
+    s.frozen = false;
+    for (let i = 0; i < 90; i++) stepPlayer(s, { s: i, k: 0, y: 0, p: 0, w: 0 }, world.mover, SIM_DT);
+    expect(s.grounded).toBe(true);
+    expect(s.y).toBeCloseTo(CENTER_TO_FEET, 1);
+    world.removeBlock(key);
+    expect(world.raycast([0.5, 3, 16.5], [0, -1, 0], 6)).toBeNull();
+    for (let i = 0; i < 30; i++) stepPlayer(s, { s: i, k: 0, y: 0, p: 0, w: 0 }, world.mover, SIM_DT);
+    expect(s.y).toBeLessThan(CENTER_TO_FEET - 0.5);
+    world.dispose();
+  });
+
+  it('pose sur la grille devant soi : réserve décomptée, tous les clients voient le bloc', () => {
+    const t = setup();
+    const a = t.arena();
+    const alice = a.players[0];
+    expect([alice.wool, alice.stone]).toEqual([BLOCK.startWool, 0]);
+    expect(t.snaps[0]!.bw!.bl).toEqual([BLOCK.startWool, 0]);
+    const sp = SKY_ISLANDS.bases![a.bases[0]!]!.spawn;
+    t.place(0, sp.pos[0], sp.pos[2], sp.yaw);
+    // Regard vers le sol, à 2 m devant : un bloc de laine, puis (touche pierre) sans pierre : rien.
+    alice.sim.pitch = -Math.atan2(EYE_HEIGHT, 2);
+    t.tick(only(0, { k: KEY.build | KEY.fire, p: alice.sim.pitch }));
+    expect(a.blocks.size).toBe(1);
+    expect(alice.wool).toBe(BLOCK.startWool - 1);
+    const [key] = [...a.blocks.keys()];
+    const [, j] = keyCell(key!);
+    expect(j).toBe(0);
+    t.tick();
+    for (const v of [t.seen[0]!, t.seen[1]!]) {
+      expect([...v.blocks.keys()]).toEqual([key]);
+      expect(unpackBlock(v.blocks.get(key!)!)).toEqual({ owner: 0, type: WOOL, stage: 0 });
+    }
+    expect(t.snaps[0]!.bw!.bl).toEqual([BLOCK.startWool - 1, 0]);
+    // Sans le mode construction, le tir ne pose rien (il tire).
+    t.tick(only(0, { k: KEY.fire | KEY.stone, p: alice.sim.pitch }));
+    expect(a.blocks.size).toBe(1);
+    // Pierre choisie mais aucune en réserve : refus.
+    for (let i = 0; i < 20; i++) t.tick(only(0, { k: KEY.build | KEY.fire | KEY.stone, p: alice.sim.pitch }));
+    expect(a.blocks.size).toBe(1);
+    // Bouton maintenu : un bloc toutes les `placeDelay` s, jusqu'à épuisement.
+    alice.wool = 3;
+    for (let i = 0; i < 120; i++) t.tick(only(0, { k: KEY.build | KEY.fire, p: alice.sim.pitch }));
+    expect(alice.wool).toBe(0);
+    expect(a.blocks.size).toBe(4);
+    expect(a.placeBlock(alice, WOOL)).toBe('stock');
+  });
+
+  it('construire un pont jusqu’à l’île centrale (base alignée sur la grille et base en biais)', () => {
+    const t = setup(3);
+    const a = t.arena();
+    for (const slot of [0, 1] as PlayerSlot[]) {
+      const p = a.players[slot];
+      atInnerEdge(t, slot);
+      const phi = p.sim.yaw;
+      const pitch = -0.95;
+      let reached = false;
+      for (let i = 0; i < 60 * 25 && !reached && p.sim.alive; i++) {
+        // Prudent : n'avance que si le sol est solide 0,9 m devant ; sinon pose un bloc,
+        // quand l'aperçu (même calcul que le serveur) montre une case sous ses pieds.
+        const s = p.sim;
+        const ground = (d: number) => a.physics.raycast([s.x - Math.sin(phi) * d, s.y - CENTER_TO_FEET + 0.3, s.z - Math.cos(phi) * d], [0, -1, 0], 0.6) !== null;
+        // (Un petit jour entre la grille et le bord en biais de l'île se franchit en marchant.)
+        const safe = ground(0.9) || ground(1.3);
+        const feet: [number, number, number] = [s.x, s.y - CENTER_TO_FEET, s.z];
+        const eye: [number, number, number] = [s.x, s.y - CENTER_TO_FEET + EYE_HEIGHT, s.z];
+        const cell = findBlockCell(a.physics, eye, [-Math.sin(phi) * Math.cos(pitch), Math.sin(pitch), -Math.cos(phi) * Math.cos(pitch)], feet);
+        const build = !safe && cell !== null && cell[1] < 0;
+        t.tick(only(slot, { k: KEY.build | (safe ? KEY.forward : 0) | (build ? KEY.fire : 0), y: phi, p: pitch }));
+        reached = Math.hypot(s.x, s.z) < CENTER_APOTHEM - 1 && s.grounded;
+      }
+      expect(reached, `joueur ${slot}`).toBe(true);
+      expect(p.sim.alive).toBe(true);
+      expect(Math.abs(p.sim.y - CENTER_TO_FEET)).toBeLessThan(0.15);
+      const used = BLOCK.startWool - p.wool;
+      // Le vide fait ~16 m : un bloc par mètre (en biais, les blocs se touchent par les arêtes).
+      expect(used).toBeGreaterThanOrEqual(14);
+      expect(used).toBeLessThanOrEqual(BLOCK.startWool);
+      a.players[slot].wool = BLOCK.startWool;
+    }
+    // Base en biais pour le deuxième joueur (60° ou 120°).
+    expect(Math.round((a.players[1].sim.yaw * 3) / Math.PI) % 3).not.toBe(0);
+  });
+
+  it('pas de bloc dans un joueur, dans un lit, ni près d’un lit adverse (le sien : oui)', () => {
+    const t = setup();
+    const a = t.arena();
+    const [alice, bob] = a.players;
+    const sp = SKY_ISLANDS.bases![a.bases[0]!]!.spawn;
+    t.place(0, sp.pos[0], sp.pos[2], sp.yaw);
+    // Bob se tient 2 m devant Alice qui vise ses pieds.
+    t.place(1, sp.pos[0] - Math.sin(sp.yaw) * 2, sp.pos[2] - Math.cos(sp.yaw) * 2);
+    alice.sim.pitch = -Math.atan2(EYE_HEIGHT, 2);
+    expect(a.placeBlock(alice, WOOL)).toBe('player');
+    // Près du lit de Bob (à 1,9 m de son centre, au sol) : refusé.
+    const bedPos = (slot: PlayerSlot) => a.bedBox(slot)!.pos;
+    const towardCenter = (slot: PlayerSlot, d: number) => {
+      const b = bedPos(slot);
+      const phi = Math.atan2(b[0], b[2]);
+      return { x: b[0] - Math.sin(phi) * d, z: b[2] - Math.cos(phi) * d, yaw: phi + Math.PI };
+    };
+    const look = (slot: PlayerSlot, who: PlayerSlot) => {
+      const at = towardCenter(slot, 3.5);
+      t.place(who, at.x, at.z, at.yaw);
+      // Regard vers le sol à 1,6 m devant (à 1,9 m du centre du lit).
+      a.players[who].sim.pitch = -Math.atan2(EYE_HEIGHT, 1.6);
+    };
+    t.place(1, 0, 0);
+    look(1, 0);
+    expect(a.placeBlock(alice, WOOL)).toBe('bed');
+    look(0, 0);
+    expect(a.placeBlock(alice, WOOL)).toBeNull();
+    // Dans le lit lui-même : jamais, même le sien (regard sur le lit, 1 m devant).
+    const at = towardCenter(0, 1.6);
+    t.place(0, at.x, at.z, at.yaw);
+    alice.sim.pitch = -Math.atan2(EYE_HEIGHT - 0.3, 1.6);
+    expect(a.placeBlock(alice, WOOL)).toBe('bed');
+    // Lit de Bob détruit : plus de zone interdite autour.
+    a.destroyBed(1, 0);
+    look(1, 0);
+    expect(a.placeBlock(alice, WOOL)).toBeNull();
+    void bob;
+  });
+
+  it('les balles cassent les blocs (laine vite, pierre lentement), fissures visibles des clients', () => {
+    const t = setup();
+    const a = t.arena();
+    const alice = a.players[0];
+    const sp = SKY_ISLANDS.bases![a.bases[0]!]!.spawn;
+    t.place(0, sp.pos[0], sp.pos[2], sp.yaw);
+    t.place(1, 0, 0);
+    t.tick();
+    // Bloc à hauteur des yeux, 3 m devant.
+    const eyeY = CENTER_TO_FEET + 0.01 + EYE_HEIGHT - CENTER_TO_FEET;
+    const cx = Math.floor(sp.pos[0] - Math.sin(sp.yaw) * 3.5);
+    const cz = Math.floor(sp.pos[2] - Math.cos(sp.yaw) * 3.5);
+    const key = cellKey(cx, Math.floor(eyeY), cz);
+    a.addBlockAt(key, 1, WOOL);
+    // Visée sur le centre du bloc.
+    const eye = [alice.sim.x, alice.sim.y - CENTER_TO_FEET + EYE_HEIGHT, alice.sim.z];
+    const dx = cx + 0.5 - eye[0]!;
+    const dy = Math.floor(eyeY) + 0.5 - eye[1]!;
+    const dz = cz + 0.5 - eye[2]!;
+    const yaw = Math.atan2(-dx, -dz);
+    const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+    const shoot = () => {
+      // Pistolet semi-automatique : appui, relâche.
+      t.tick(only(0, { k: KEY.fire, y: yaw, p: pitch, w: 0 }));
+      for (let i = 0; i < 14; i++) t.tick(only(0, { k: 0, y: yaw, p: pitch, w: 0 }));
+    };
+    shoot();
+    // 24 dégâts sur 30 : fissuré, vu par Bob.
+    expect(a.blocks.get(key)?.hp).toBeCloseTo(BLOCK_TYPES[WOOL]!.hp - 24, 5);
+    expect(unpackBlock(t.seen[1]!.blocks.get(key)!).stage).toBeGreaterThan(0);
+    shoot();
+    expect(a.blocks.has(key)).toBe(false);
+    expect(a.physics.hasBlock(key)).toBe(false);
+    expect(t.seen[1]!.blocks.has(key)).toBe(false);
+    // La pierre encaisse 150 : 7 balles de pistolet.
+    a.addBlockAt(key, 1, STONE);
+    let shots = 0;
+    while (a.blocks.has(key) && shots < 12) {
+      shoot();
+      shots++;
+    }
+    expect(shots).toBe(Math.ceil(BLOCK_TYPES[STONE]!.hp / 24));
+    expect(t.seen[0]!.resyncs + t.seen[1]!.resyncs).toBe(0);
+  });
+
+  it('explosion : la laine proche vole en éclats, la pierre résiste', () => {
+    const t = setup();
+    const a = t.arena();
+    t.place(0, 0, -6);
+    t.place(1, 0, 6);
+    const wool = cellKey(20, 0, 0);
+    const far = cellKey(26, 0, 0);
+    const stone = cellKey(20, 0, 1);
+    a.addBlockAt(wool, 0, WOOL);
+    a.addBlockAt(far, 0, WOOL);
+    a.addBlockAt(stone, 0, STONE);
+    const blast = (a as unknown as { blast(o: PlayerSlot, id: number, w: number, c: number[], cfg: object, d: null): void }).blast.bind(a);
+    blast(0, 99, GRENADE.weaponId, [20.5, 1.5, 0.5], { ...GRENADE, directDamage: 0 }, null);
+    expect(a.blocks.has(wool)).toBe(false);
+    expect(a.blocks.has(far)).toBe(true);
+    expect(a.blocks.get(stone)!.hp).toBeGreaterThan(0);
+    expect(a.blocks.get(stone)!.hp).toBeLessThan(BLOCK_TYPES[STONE]!.hp);
+  });
+
+  it('boutique : laine et pierre, réserve plafonnée ; la mort rend le kit de blocs', () => {
+    const t = setup();
+    const a = t.arena();
+    const bob = a.players[1];
+    const def = SKY_ISLANDS.bases![a.bases[1]!]!;
+    const m = def.merchant.pos;
+    const phi = Math.atan2(m[0], m[2]);
+    t.place(1, m[0] + Math.sin(phi) * 1.5, m[2] + Math.cos(phi) * 1.5);
+    t.tick();
+    bob.coins = 100;
+    expect(t.room.buy(1, 'wool')).toMatchObject({ ok: true });
+    expect(t.room.buy(1, 'stone')).toMatchObject({ ok: true });
+    expect([bob.wool, bob.stone]).toEqual([BLOCK.startWool + 16, 8]);
+    bob.wool = BLOCK.carry[WOOL]!;
+    expect(t.room.buy(1, 'wool')).toEqual({ ok: false, msg: `Réserve pleine (${BLOCK.carry[WOOL]} au plus)` });
+    t.hurt(1, 0, 200);
+    t.tick();
+    expect(t.until(() => bob.sim.alive, BEDWARS.respawn * TIME_SCALE + 1)).toBe(true);
+    expect([bob.wool, bob.stone]).toEqual([BLOCK.startWool, 0]);
+  });
+
+  it('client en retard : liste complète sur demande ; nouvelle partie : arène vidée', () => {
+    const t = setup();
+    const a = t.arena();
+    a.addBlockAt(cellKey(1, 0, 20), 0, WOOL);
+    a.addBlockAt(cellKey(2, 0, 20), 1, STONE);
+    t.tick();
+    // Bob a « manqué » des modifications : il le voit et redemande la liste.
+    t.seen[1]!.rev = 12345;
+    a.addBlockAt(cellKey(3, 0, 20), 1, WOOL);
+    t.tick();
+    expect(t.seen[1]!.resyncs).toBe(1);
+    t.room.resyncBlocks(1);
+    t.tick();
+    expect([...t.seen[1]!.blocks.keys()].sort()).toEqual([...a.blocks.keys()].sort());
+    expect(t.seen[1]!.rev).toBe(a.blockRev);
+    // Fin de partie puis revanche : plus aucun bloc, chez le serveur comme chez les clients.
+    a.destroyBed(1, 0);
+    t.hurt(1, 0, 200);
+    t.tick();
+    expect(t.room.phase).toBe('matchEnd');
+    a.resetForMatch();
+    t.tick();
+    expect(a.blocks.size).toBe(0);
+    expect(a.physics.blockCount).toBe(0);
+    expect(t.seen[0]!.blocks.size).toBe(0);
   });
 });

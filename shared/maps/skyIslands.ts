@@ -3,7 +3,8 @@
  * hexagone autour d'une île centrale, au-dessus du vide : tomber, c'est mourir.
  * Chaque base a son lit (côté extérieur) et son point d'apparition ; l'île
  * centrale, plus grande, est couverte de caisses autour d'un rocher qui coupe
- * les lignes de vue d'une base à l'autre.
+ * les lignes de vue d'une base à l'autre. Aucun pont : les joueurs les
+ * construisent avec leurs blocs.
  *
  * L'arène est symétrique par rotation de 60° (toutes les bases se valent) et
  * donc aussi par demi-tour, comme les autres arènes. Elle est réservée au mode
@@ -21,7 +22,8 @@ const BASE_W = 12;
 const BASE_D = 11;
 /** Côté de l'hexagone de l'île centrale (son apothème vaut côté × √3 / 2). */
 const CENTER_SIDE = 10;
-const CENTER_APOTHEM = (CENTER_SIDE * Math.sqrt(3)) / 2;
+/** Apothème de l'île centrale : le vide entre elle et une base fait BASE_RADIUS − BASE_D/2 − CENTER_APOTHEM ≈ 15,8 m. */
+export const CENTER_APOTHEM = (CENTER_SIDE * Math.sqrt(3)) / 2;
 /** Épaisseur des îles (le dessous rocheux est prolongé par le client). */
 const ISLAND_T = 3;
 const BED_H = 0.65;
@@ -53,10 +55,6 @@ for (const phi of ANGLES) {
 for (const phi of ANGLES) {
   // Île de la base (sa profondeur suit la direction du centre).
   boxes.push(box('island', round3(at(BASE_RADIUS, phi, 0, -ISLAND_T / 2)), [BASE_W, ISLAND_T, BASE_D], { rot: { axis: 'y', angle: phi } }));
-  // Pont de planches vers l'île centrale.
-  const inner = BASE_RADIUS - BASE_D / 2 + 0.4;
-  const outer = CENTER_APOTHEM - 0.4;
-  boxes.push(box('bridge', round3(at((inner + outer) / 2, phi, 0, -0.2)), [2.6, 0.4, inner - outer], { rot: { axis: 'y', angle: phi } }));
   // Deux caisses de chaque côté du lit (abri pour le défenseur).
   for (const t of [-4, 4]) boxes.push(box('crate', round3(at(BASE_RADIUS + 2.4, phi, t, 0.6)), [1.2, 1.2, 1.2], { rot: { axis: 'y', angle: phi } }));
   // Arbre au coin intérieur de la base (tronc : collision).

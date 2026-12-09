@@ -8,6 +8,8 @@ import { ARMOR_DAMAGE_FACTOR, RADAR_STEP_DISTANCE, classIndex, getClass } from '
 import {
   CENTER_TO_FEET,
   EYE_HEIGHT,
+  PLAYER_HALF_HEIGHT,
+  PLAYER_RADIUS,
   GRENADE,
   LAG_COMP_MAX_MS,
   MAX_HEALTH,
@@ -27,6 +29,18 @@ import { createHuntWalls, type HuntHole, type HuntWall } from '@shared/sim/huntW
 import { disguisesFor, rayDisguise, type DisguiseDef } from '@shared/sim/disguise';
 import { resolveMelee, type MeleeTarget } from '@shared/sim/melee';
 import { PhysicsWorld } from '@shared/sim/physicsWorld';
+import {
+  BLOCK,
+  BLOCK_TYPES,
+  STONE,
+  WOOL,
+  cellOverlapsPlayer,
+  crackStage,
+  findBlockCell,
+  packBlock,
+  cellKey,
+  type BlockType,
+} from '@shared/sim/blocks';
 import { ownsWeapon, refillAmmo } from '@shared/sim/state';
 import { aimDirection, stepPlayer } from '@shared/sim/step';
 import {
@@ -35,6 +49,7 @@ import {
   type AbilityEvent,
   type BedEvent,
   type BedwarsSnap,
+  type BlockDelta,
   type ExplosionEvent,
   type FlashEvent,
   type SlashEvent,
@@ -226,6 +241,16 @@ export class Arena {
   /** Bedwars : pièces en attente dans la forge de chaque base, et temps accumulé vers la prochaine. */
   forges: number[] = [];
   private forgeT: number[] = [];
+  /** Bedwars : blocs posés (clé de case → propriétaire, type, solidité restante). */
+  readonly blocks = new Map<number, { owner: PlayerSlot; type: BlockType; hp: number }>();
+  /**
+   * Journal des modifications de blocs (paires clé, état ; -1 : retiré) pour
+   * n'envoyer à chaque joueur que ce qui a changé. L'entrée n (paire n) porte
+   * la révision `blockLogStart + n + 1`.
+   */
+  private blockLog: number[] = [];
+  private blockLogStart = 0;
+  blockRev = 0;
 
   constructor(
     readonly map: MapDef,
@@ -303,6 +328,7 @@ export class Arena {
    * hasard autour de l'archipel), chacune avec son lit debout.
    */
   private assignBases(): void {
+    this.clearBlocks();
     this.bases = SLOTS.map(() => -1);
     this.beds = SLOTS.map(() => false);
     const all = this.map.bases ?? [];
@@ -428,6 +454,9 @@ export class Arena {
     p.grenades = 0;
     p.grenadeCd = 0;
     p.armor = 0;
+    p.wool = BLOCK.startWool;
+    p.stone = 0;
+    p.placeT = 0;
   }
 
   /**
@@ -498,7 +527,14 @@ export class Arena {
     const lack = item.price - p.coins;
     if (lack > 0) return { ok: false, msg: `Il te manque ${lack} pièce${lack > 1 ? 's' : ''}` };
     const s = p.sim;
-    if (item.weapon >= 0) {
+    if (item.blocks) {
+      const [type, count] = item.blocks;
+      const max = BLOCK.carry[type]!;
+      const have = type === STONE ? p.stone : p.wool;
+      if (have >= max) return { ok: false, msg: `Réserve pleine (${max} au plus)` };
+      if (type === STONE) p.stone = Math.min(max, have + count);
+      else p.wool = Math.min(max, have + count);
+    } else if (item.weapon >= 0) {
       if (ownsWeapon(s, item.weapon)) return { ok: false, msg: 'Tu as déjà cette arme' };
       s.owned |= 1 << item.weapon;
       const w = WEAPONS[item.weapon]!;
@@ -539,7 +575,155 @@ export class Arena {
       ar: me ? me.armor : 0,
       f: this.forges.slice(),
       m: me && me.active ? (this.nearMerchant(me) ? 1 : 0) : 0,
+      bl: me ? [me.wool, me.stone] : [0, 0],
+      ...(me ? this.blockDelta(me) : {}),
     };
+  }
+
+  // ------------------------------------------------------------------ Blocs (Bedwars)
+  /** Deux joueurs sont-ils adversaires ? (Les équipes viendront s'ajouter ici.) */
+  isEnemy(a: PlayerSlot, b: PlayerSlot): boolean {
+    return a !== b;
+  }
+
+  private logBlock(key: number, state: number): void {
+    this.blockRev++;
+    this.blockLog.push(key, state);
+    // Journal borné : les joueurs trop en retard recevront la liste complète.
+    if (this.blockLog.length > 8192) {
+      const drop = 2048;
+      this.blockLog.splice(0, drop * 2);
+      this.blockLogStart += drop;
+    }
+  }
+
+  /** Retire tous les blocs (début de partie). */
+  clearBlocks(): void {
+    this.blocks.clear();
+    this.physics.clearBlocks();
+    this.blockRev++;
+    this.blockLog = [];
+    this.blockLogStart = this.blockRev;
+  }
+
+  /** Le prochain instantané de ce joueur contiendra la liste complète des blocs. */
+  resyncBlocks(slot: PlayerSlot): void {
+    this.players[slot]!.sentBlockRev = -1;
+  }
+
+  /** Modifications de blocs à envoyer à un joueur (et note qu'elles sont envoyées). */
+  private blockDelta(p: ServerPlayer): { bk?: BlockDelta } {
+    if (p.sentBlockRev === this.blockRev) return {};
+    let bk: BlockDelta;
+    if (p.sentBlockRev < this.blockLogStart || p.sentBlockRev > this.blockRev) {
+      const o: number[] = [];
+      for (const [key, b] of this.blocks) o.push(key, this.blockState(b));
+      bk = { from: -1, r: this.blockRev, full: 1, o };
+    } else {
+      bk = { from: p.sentBlockRev, r: this.blockRev, o: this.blockLog.slice((p.sentBlockRev - this.blockLogStart) * 2) };
+    }
+    p.sentBlockRev = this.blockRev;
+    return { bk };
+  }
+
+  private blockState(b: { owner: PlayerSlot; type: BlockType; hp: number }): number {
+    return packBlock(b.owner, b.type, crackStage(b.hp, BLOCK_TYPES[b.type]!.hp));
+  }
+
+  /**
+   * Pose d'un bloc (bouton de tir en mode construction). Le serveur choisit la
+   * case comme l'aperçu du client, puis vérifie : réserve, nombre de blocs,
+   * personne dans la case, ni lit dedans ni lit adverse trop près.
+   * Renvoie null si le bloc est posé, sinon la raison du refus.
+   */
+  placeBlock(p: ServerPlayer, type: BlockType): 'stock' | 'full' | 'cell' | 'player' | 'bed' | null {
+    const have = type === STONE ? p.stone : p.wool;
+    if (have <= 0) return 'stock';
+    if (this.blocks.size >= BLOCK.max) return 'full';
+    const s = p.sim;
+    const feet: Vec3 = [s.x, s.y - CENTER_TO_FEET, s.z];
+    const cell = findBlockCell(this.physics, eyePosition(s), aimDirection(s.yaw, s.pitch) as Vec3, feet);
+    if (!cell) return 'cell';
+    const [i, j, k] = cell;
+    const key = cellKey(i, j, k);
+    if (this.blocks.has(key)) return 'cell';
+    const height = CENTER_TO_FEET + PLAYER_HALF_HEIGHT + PLAYER_RADIUS;
+    for (const o of this.inGame) {
+      if (!o.sim.alive) continue;
+      if (cellOverlapsPlayer(i, j, k, [o.sim.x, o.sim.y - CENTER_TO_FEET, o.sim.z], PLAYER_RADIUS + 0.02, height)) return 'player';
+    }
+    const c: Vec3 = [i + 0.5, j + 0.5, k + 0.5];
+    for (const o of this.inGame) {
+      const bed = this.bedBox(o.slot);
+      if (!bed) continue;
+      if (pointBoxDistance(c, bed) < 0.5) return 'bed';
+      if (this.beds[o.slot] && this.isEnemy(p.slot, o.slot) && Math.hypot(c[0] - bed.pos[0], c[2] - bed.pos[2]) < BLOCK.enemyBedClearance) {
+        return 'bed';
+      }
+    }
+    this.addBlockAt(key, p.slot, type);
+    if (type === STONE) p.stone--;
+    else p.wool--;
+    return null;
+  }
+
+  /** Ajoute un bloc dans une case (sans vérification : pose validée, tests). */
+  addBlockAt(key: number, owner: PlayerSlot, type: BlockType): void {
+    if (this.blocks.has(key)) return;
+    const b = { owner, type, hp: BLOCK_TYPES[type]!.hp };
+    this.blocks.set(key, b);
+    this.physics.addBlock(key);
+    this.logBlock(key, this.blockState(b));
+  }
+
+  /** Pose continue : bouton de tir maintenu en mode construction, un bloc toutes les `placeDelay` s. */
+  private updateBuild(p: ServerPlayer, keys: number): void {
+    p.placeT = Math.max(0, p.placeT - SIM_DT);
+    if ((keys & KEY.build) === 0 || (keys & KEY.fire) === 0 || p.placeT > 0) return;
+    if (!this.damageEnabled || !this.canAct(p)) return;
+    const type: BlockType = (keys & KEY.stone) !== 0 ? STONE : WOOL;
+    if (this.placeBlock(p, type) === null) p.placeT = BLOCK.placeDelay;
+  }
+
+  /** Dégâts infligés à un bloc (arme, explosion) ; il se fissure puis se brise. */
+  damageBlock(key: number, dmg: number): void {
+    const b = this.blocks.get(key);
+    if (!b || dmg <= 0 || !this.damageEnabled) return;
+    const before = this.blockState(b);
+    b.hp -= dmg;
+    if (b.hp <= 0) {
+      this.blocks.delete(key);
+      this.physics.removeBlock(key);
+      this.logBlock(key, -1);
+      return;
+    }
+    const after = this.blockState(b);
+    if (after !== before) this.logBlock(key, after);
+  }
+
+  /** Souffle d'une explosion sur les blocs proches (sans abri : le souffle passe entre les blocs). */
+  private blastBlocks(center: Vec3, radius: number, damage: number): void {
+    if (this.blocks.size === 0) return;
+    const hits: [number, number][] = [];
+    const lo = (v: number) => Math.floor(v - radius);
+    const hi = (v: number) => Math.floor(v + radius);
+    for (let i = lo(center[0]); i <= hi(center[0]); i++) {
+      for (let j = lo(center[1]); j <= hi(center[1]); j++) {
+        for (let k = lo(center[2]); k <= hi(center[2]); k++) {
+          const key = cellKey(i, j, k);
+          const b = this.blocks.get(key);
+          if (!b) continue;
+          // Distance du centre de l'explosion au cube de la case.
+          const dx = Math.max(i - center[0], 0, center[0] - i - 1);
+          const dy = Math.max(j - center[1], 0, center[1] - j - 1);
+          const dz = Math.max(k - center[2], 0, center[2] - k - 1);
+          const d = Math.hypot(dx, dy, dz);
+          if (d >= radius) continue;
+          hits.push([key, damage * (1 - d / radius) * BLOCK_TYPES[b.type]!.blastFactor]);
+        }
+      }
+    }
+    for (const [key, dmg] of hits) this.damageBlock(key, dmg);
   }
 
   // ------------------------------------------------------------------ Cache-cache
@@ -1153,6 +1337,7 @@ export class Arena {
     }
     if (res.fired) this.fire(p, res.weapon, cmd.s, cmd.rt, nowMs);
     if (res.slashed && this.mode.knife) this.slash(p, cmd.rt, nowMs);
+    if (this.mode.bedwars) this.updateBuild(p, cmd.k);
 
     // Appuis (front montant) : atout et grenade.
     const pressed = cmd.k & ~p.prevKeys;
@@ -1290,6 +1475,7 @@ export class Arena {
       ends: r.pellets.map((x) => x.end),
       hits: r.pellets.map((x) => x.hit),
     });
+    for (const pel of r.pellets) if (pel.block !== undefined) this.damageBlock(pel.block, pel.blockDamage ?? 0);
     for (const v of r.victims) {
       if (v.damage <= 0) continue;
       this.applyDamage({
@@ -1694,6 +1880,7 @@ export class Arena {
         });
       }
     }
+    if (this.mode.bedwars) this.blastBlocks(center, cfg.splashRadius, cfg.splashDamage);
   }
 
   // ------------------------------------------------------------------ Trousses de soin

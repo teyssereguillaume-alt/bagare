@@ -31,9 +31,14 @@ export interface TouchButtons {
    * ou « BOUTIQUE » (un appui ouvre ou ferme) à côté de son marchand.
    */
   use?: false | 'bed' | 'shop';
+  /**
+   * Bedwars : bouton « BLOCS » (mode construction) ; en construction, le tir pose
+   * un bloc et le bouton de visée change de bloc (`type` : icône du bloc choisi).
+   */
+  build?: { on: boolean; type: string } | null;
 }
 
-type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade' | 'use';
+type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade' | 'use' | 'build';
 
 export class TouchControls {
   readonly el: HTMLDivElement;
@@ -63,6 +68,12 @@ export class TouchControls {
   private shopTap = false;
   private useIcon!: HTMLSpanElement;
   private useLabel!: HTMLSpanElement;
+  private buildIcon!: HTMLSpanElement;
+  private buildLabel!: HTMLSpanElement;
+  private aimIcon!: HTMLSpanElement;
+  private aimLabel!: HTMLSpanElement;
+  /** Bedwars : mode construction affiché (le bouton de visée change de bloc). */
+  private buildOn = false;
   private aimOn = false;
   private layoutKey = '';
   /** Nombre d'appuis (diagnostic des tests). */
@@ -84,12 +95,13 @@ export class TouchControls {
     this.grenadeCount = h('span', { class: 't-count' }, '');
     this.buttons = {
       fire: btn('fire', (this.fireIcon = h('span', { class: 't-ico' }, '🎯')), (this.fireLabel = h('span', { class: 't-lbl' }, 'TIR'))),
-      aim: btn('aim', h('span', { class: 't-ico' }, '🔍'), h('span', { class: 't-lbl' }, 'VISER')),
+      aim: btn('aim', (this.aimIcon = h('span', { class: 't-ico' }, '🔍')), (this.aimLabel = h('span', { class: 't-lbl' }, 'VISER'))),
       jump: btn('jump', h('span', { class: 't-ico' }, '⤒'), h('span', { class: 't-lbl' }, 'SAUT')),
       reload: btn('reload', h('span', { class: 't-ico' }, '↻')),
       ability: btn('ability', this.abilityFill, this.abilityIcon, this.abilityLabel),
       grenade: btn('grenade', this.grenadeIcon, this.grenadeCount),
       use: btn('use off', (this.useIcon = h('span', { class: 't-ico' }, '🛏️')), (this.useLabel = h('span', { class: 't-lbl' }, 'LIT'))),
+      build: btn('build off', (this.buildIcon = h('span', { class: 't-ico' }, '🧱')), (this.buildLabel = h('span', { class: 't-lbl' }, 'BLOCS'))),
     };
     const pause = h('div', { class: 't-btn pause', role: 'button', 'aria-label': 'Pause' }, h('span', { class: 't-ico' }, 'II'));
     this.el = h('div', { class: 'touch-ui hidden' }, this.moveZone, this.lookZone, this.stickBase, ...Object.values(this.buttons), pause);
@@ -117,8 +129,13 @@ export class TouchControls {
       this.count('fire');
       this.sync();
     });
-    // Viser : bascule (un appui pour viser, un autre pour arrêter).
+    // Viser : bascule (un appui pour viser, un autre pour arrêter) ; en construction : change de bloc.
     this.press(this.buttons.aim, () => {
+      if (this.buildOn) {
+        this.count('blockType');
+        this.input.tap('blockType');
+        return;
+      }
       this.aimOn = !this.aimOn;
       this.count('aim');
       this.sync();
@@ -150,6 +167,7 @@ export class TouchControls {
     this.press(this.buttons.reload, () => this.tap('reload'));
     this.press(this.buttons.ability, () => this.tap('ability'));
     this.press(this.buttons.grenade, () => this.tap('grenade'));
+    this.press(this.buttons.build, () => this.tap('build'));
     this.press(pause, () => {
       this.count('pause');
       this.onPause();
@@ -236,6 +254,19 @@ export class TouchControls {
       this.using.clear();
       this.sync();
     }
+    this.buttons.build.classList.toggle('off', !b.build);
+    const building = !!b.build?.on;
+    this.buildOn = building;
+    this.buttons.build.classList.toggle('on', building);
+    this.buildIcon.textContent = building ? '🔫' : '🧱';
+    this.buildLabel.textContent = building ? 'ARMES' : 'BLOCS';
+    this.buttons.aim.classList.toggle('block', building);
+    this.aimIcon.textContent = building ? (b.build?.type ?? '🧶') : '🔍';
+    this.aimLabel.textContent = building ? 'BLOC' : 'VISER';
+    if (building && this.aimOn) {
+      this.aimOn = false;
+      this.sync();
+    }
     this.buttons.ability.classList.toggle('off', !b.ability);
     if (b.ability) {
       this.abilityIcon.textContent = b.ability.icon;
@@ -280,7 +311,7 @@ export class TouchControls {
     el.addEventListener('pointerleave', up);
   }
 
-  private tap(k: 'jump' | 'reload' | 'ability' | 'grenade'): void {
+  private tap(k: 'jump' | 'reload' | 'ability' | 'grenade' | 'build'): void {
     this.count(k);
     this.input.tap(k);
   }

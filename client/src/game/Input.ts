@@ -24,6 +24,11 @@ export class InputManager {
   shopMode = false;
   private useLatch = false;
   private shopKey: number | null = null;
+  /** Bedwars : passage en mode construction ou retour aux armes (touche B ou 6, bouton 🧱). */
+  private buildLatch = false;
+  /** Bedwars : mode construction (le clic droit change de bloc au lieu de viser). */
+  buildMode = false;
+  private blockTypeLatch = false;
   locked = false;
   enabled = false;
   /** Mode tactile : pas de pointer lock, commandes à l'écran. */
@@ -46,6 +51,7 @@ export class InputManager {
     });
     canvas.addEventListener('mousedown', (e) => {
       if (!this.locked) return;
+      if (e.button === 2 && this.buildMode) this.blockTypeLatch = true;
       this.mouseButtons |= 1 << e.button;
       e.preventDefault();
     });
@@ -139,9 +145,11 @@ export class InputManager {
   }
 
   /** Appui bref sur un bouton tactile (comme une touche pressée puis relâchée). */
-  tap(k: 'jump' | 'reload' | 'grenade' | 'ability'): void {
+  tap(k: 'jump' | 'reload' | 'grenade' | 'ability' | 'build' | 'blockType'): void {
     if (!this.locked) return;
-    if (k === 'jump') this.jumpLatch = true;
+    if (k === 'build') this.buildLatch = true;
+    else if (k === 'blockType') this.blockTypeLatch = true;
+    else if (k === 'jump') this.jumpLatch = true;
     else if (k === 'reload') this.reloadLatch = true;
     else if (k === 'grenade') this.grenadeLatch = true;
     else this.abilityLatch = true;
@@ -163,10 +171,14 @@ export class InputManager {
         if (e.code === 'KeyG') this.grenadeLatch = true;
         if (e.code === 'KeyE') this.abilityLatch = true;
         if (e.code === 'KeyF') this.useLatch = true;
-        // Bedwars : boutique ouverte, les chiffres 1 à 8 achètent (au lieu de changer d'arme).
-        const d = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
-        if (d && this.shopMode) this.shopKey = Number(d[1]) - 1;
-        else if (d && Number(d[1]) <= 5) this.weaponKey = Number(d[1]) - 1;
+        if (e.code === 'KeyB') this.buildLatch = true;
+        // Bedwars : boutique ouverte, les chiffres 1 à 9 puis 0 achètent (au lieu de changer d'arme) ;
+        // sinon 1 à 5 : armes, 6 : blocs.
+        const d = /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+        const n = d ? Number(d[1]) : -1;
+        if (d && this.shopMode) this.shopKey = n === 0 ? 9 : n - 1;
+        else if (n >= 1 && n <= 5) this.weaponKey = n - 1;
+        else if (n === 6) this.buildLatch = true;
       }
       this.keys.add(e.code);
       if (this.locked && ['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
@@ -194,6 +206,20 @@ export class InputManager {
     const u = this.useLatch && this.locked;
     this.useLatch = false;
     return u;
+  }
+
+  /** Bedwars : appui sur B, 6 ou le bouton 🧱 (mode construction). */
+  consumeBuildToggle(): boolean {
+    const b = this.buildLatch && this.locked;
+    this.buildLatch = false;
+    return b;
+  }
+
+  /** Bedwars : changement de bloc (laine / pierre) demandé en mode construction. */
+  consumeBlockTypeToggle(): boolean {
+    const b = this.blockTypeLatch && this.locked;
+    this.blockTypeLatch = false;
+    return b;
   }
 
   /** Bedwars : chiffre tapé boutique ouverte (index d'article), null sinon. */

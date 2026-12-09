@@ -41,6 +41,8 @@ export interface HudFrame {
   owned?: number;
   coins?: number | null;
   armor?: number | null;
+  /** Bedwars : blocs en réserve, bloc choisi (0 laine, 1 pierre) et mode construction. */
+  blocks?: { wool: number; stone: number; type: number; on: boolean } | null;
 }
 
 export interface HudGear {
@@ -121,6 +123,10 @@ export class HUD {
   private readonly grenadeCount: HTMLSpanElement;
   private readonly coins: HTMLDivElement;
   private readonly coinsCount: HTMLSpanElement;
+  private readonly blocks: HTMLDivElement;
+  private readonly woolCount: HTMLSpanElement;
+  private readonly stoneCount: HTMLSpanElement;
+  private blocksKey = '';
   private lastCoins = 0;
   private readonly armor: HTMLDivElement;
   private readonly armorFill: HTMLDivElement;
@@ -222,6 +228,15 @@ export class HUD {
     this.ability = h('div', { class: 'gear-chip ability' }, this.abilityFill, h('kbd', {}, 'E'), h('div', { class: 'ab-text' }, this.abilityName, this.abilityState));
     this.coinsCount = h('span', { class: 'co-count' }, '0');
     this.coins = h('div', { class: 'gear-chip coins hidden', title: 'Pièces (Bedwars)' }, h('span', { class: 'co-icon' }, '🪙'), this.coinsCount);
+    this.woolCount = h('span', { class: 'bk-n' }, '0');
+    this.stoneCount = h('span', { class: 'bk-n' }, '0');
+    this.blocks = h(
+      'div',
+      { class: 'gear-chip blocks hidden', title: 'Blocs (Bedwars) : B pour construire, clic droit pour changer de bloc' },
+      h('kbd', {}, 'B'),
+      h('span', { class: 'bk wool' }, h('span', { class: 'bk-ico' }, '🧶'), this.woolCount),
+      h('span', { class: 'bk stone' }, h('span', { class: 'bk-ico' }, '🪨'), this.stoneCount),
+    );
     this.armorFill = h('div', { class: 'ar-fill' });
     this.armorNum = h('span', { class: 'ar-num' });
     this.armor = h('div', { class: 'armor-row hidden' }, h('span', { class: 'ar-icon' }, '🛡️'), h('div', { class: 'ar-bar' }, this.armorFill), this.armorNum);
@@ -254,7 +269,7 @@ export class HUD {
       this.killfeed,
       this.center,
       h('div', { class: 'hud-health' }, this.heart, h('div', {}, this.hpNum, h('div', { class: 'hp-bar' }, this.hpFill), this.armor)),
-      h('div', { class: 'hud-gear' }, this.ability, this.grenade, this.coins),
+      h('div', { class: 'hud-gear' }, this.ability, this.grenade, this.coins, this.blocks),
       h('div', { class: 'hud-ammo' }, this.wname, h('div', { class: 'ammo-main' }, this.mag, this.res), slotsBox),
       this.fps,
       this.clickToPlay,
@@ -399,7 +414,16 @@ export class HUD {
     const mag = f.mag[f.weapon] ?? 0;
     this.el.classList.toggle('trapper', !!f.mines);
     this.el.classList.toggle('knife', !!f.knife);
-    if (f.knife) {
+    const building = !!f.blocks?.on;
+    this.el.classList.toggle('building', building);
+    if (building && f.blocks) {
+      // Bedwars, mode construction : le bloc choisi et sa réserve.
+      const n = f.blocks.type === 1 ? f.blocks.stone : f.blocks.wool;
+      this.mag.textContent = String(n);
+      this.mag.classList.toggle('low', n === 0);
+      this.res.textContent = f.blocks.type === 1 ? '🪨' : '🧶';
+      this.wname.textContent = f.blocks.type === 1 ? 'PIERRE' : 'LAINE';
+    } else if (f.knife) {
       this.mag.textContent = '🔪';
       this.mag.classList.remove('low');
       this.res.textContent = '';
@@ -448,6 +472,19 @@ export class HUD {
       this.coinsCount.textContent = String(coins);
     }
     this.lastCoins = coins ?? 0;
+    const bk = f.blocks ?? null;
+    const bkKey = bk ? `${bk.wool}|${bk.stone}|${bk.type}|${bk.on}` : '';
+    if (bkKey !== this.blocksKey) {
+      this.blocksKey = bkKey;
+      this.blocks.classList.toggle('hidden', !bk);
+      if (bk) {
+        this.woolCount.textContent = String(bk.wool);
+        this.stoneCount.textContent = String(bk.stone);
+        this.blocks.classList.toggle('building', bk.on);
+        this.blocks.querySelector('.bk.wool')!.classList.toggle('sel', bk.type === 0);
+        this.blocks.querySelector('.bk.stone')!.classList.toggle('sel', bk.type === 1);
+      }
+    }
     const armor = f.armor ?? 0;
     this.armor.classList.toggle('hidden', armor <= 0 || !f.alive);
     if (armor > 0) {

@@ -42,7 +42,7 @@ describe('validation', () => {
     expect(parseInputs([{ s: 1, k: 3, y: 0.5, p: 0.1, w: 2, rt: 1234.5 }])?.[0]?.rt).toBe(1234.5);
     expect(parseInputs([])).toBeNull();
     expect(parseInputs('nope')).toBeNull();
-    expect(parseInputs([{ s: 1, k: 9999, y: 0, p: 0, w: 0 }])).toBeNull();
+    expect(parseInputs([{ s: 1, k: 99999, y: 0, p: 0, w: 0 }])).toBeNull();
     expect(parseInputs([{ s: 1, k: 0, y: NaN, p: 0, w: 0 }])).toBeNull();
     expect(parseInputs([{ s: 1, k: 0, y: 0, p: 0, w: 7 }])).toBeNull();
     expect(parseInputs([{ s: -1, k: 0, y: 0, p: 0, w: 0 }])).toBeNull();

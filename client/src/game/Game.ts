@@ -24,6 +24,7 @@ import type { HuntHole } from '@shared/sim/huntWall';
 import { disguisesFor, rayDisguise } from '@shared/sim/disguise';
 import { shotRandom, spreadDirection } from '@shared/sim/spread';
 import { aimDirection } from '@shared/sim/step';
+import { STONE, WOOL, applyBlockDelta, cellOverlapsPlayer, findBlockCell, keyCell, unpackBlock, type BlockType } from '@shared/sim/blocks';
 import {
   KEY,
   SLOTS,
@@ -31,6 +32,7 @@ import {
   type AbilityEvent,
   type BedEvent,
   type BedwarsSnap,
+  type BlockDelta,
   type ExplosionEvent,
   type GearSnap,
   type HideSeekSnap,
@@ -59,6 +61,7 @@ import type { GameSettings } from '../ui/Settings';
 import type { AudioEngine } from './Audio';
 import { BedsView } from './Beds';
 import { MerchantsView } from './Merchants';
+import { BlocksView } from './Blocks';
 import { shopBlock, type ShopStock } from '../ui/Shop';
 import { FPSCamera } from './Camera';
 import { PLAYER_COLORS } from './Characters';
@@ -71,7 +74,7 @@ import type { InputManager } from './Input';
 import { buildMap, type MapVisual, type Quality } from './Maps';
 import { PhysicsWorld, createClientPhysics } from './Physics';
 import { LocalPlayer, RemotePlayer } from './Player';
-import { WeaponViewModel } from './Weapons';
+import { BLOCK_VIEW, WeaponViewModel } from './Weapons';
 import { keyLabel } from '../ui/keys';
 import type { TouchButtons } from '../ui/TouchControls';
 
@@ -187,6 +190,19 @@ export class Game {
   private buying = false;
   private lastCoins = -1;
   private purchases = 0;
+  /**
+   * Bedwars : blocs (vue 3D, copie de l'état serveur et sa révision, dernière
+   * demande de liste complète), mode construction, bloc choisi, poses vues.
+   */
+  private blocksView: BlocksView | null = null;
+  private readonly blockStates = new Map<number, number>();
+  private blockRev = -1;
+  private blockResyncAt = 0;
+  private buildMode = false;
+  private buildType: BlockType = WOOL;
+  private buildFireHeld = false;
+  private blocksSeenPlaced = 0;
+  private blocksSeenBroken = 0;
   /** Numéro de la dernière apparition appliquée à la caméra (voir Snapshot.sp). */
   private spawnSeq = -1;
   private spawnYaw = 0;
@@ -290,6 +306,11 @@ export class Game {
     document.addEventListener('fullscreenchange', later);
     input.onWeaponCycle = (dir) => {
       if (this.mode !== 'match') return;
+      // Bedwars, mode construction : la molette change de bloc.
+      if (this.buildMode) {
+        this.toggleBlockType();
+        return;
+      }
       // Bedwars : la molette saute les armes pas encore achetées.
       const st = this.local.state;
       let w = this.desiredWeapon;
@@ -380,6 +401,16 @@ export class Game {
       this.merchants.sync(this.bw);
       this.scene.add(this.merchants.group);
     }
+    if (this.blocksView) {
+      this.scene.remove(this.blocksView.group);
+      this.blocksView.dispose();
+      this.blocksView = null;
+    }
+    if (this.map.bases) {
+      this.blocksView = new BlocksView();
+      for (const [key, state] of this.blockStates) this.blocksView.set(key, state);
+      this.scene.add(this.blocksView.group);
+    }
     this.remoteProjectiles.clear();
     this.localRockets = [];
     this.scene.traverse((o) => {
@@ -457,6 +488,9 @@ export class Game {
     this.physics = new PhysicsWorld(def);
     this.local.setMover(this.physics.mover);
     this.map = def;
+    // Nouveau monde physique : les blocs seront redemandés au serveur.
+    this.blockStates.clear();
+    this.blockRev = -1;
     this.hunt = null;
     this.hs = null;
     this.applyTheme();
@@ -573,6 +607,8 @@ export class Game {
     this.hud.show();
     this.audio.stopMusic();
     this.desiredWeapon = 1;
+    this.buildMode = false;
+    this.buildType = WOOL;
     this.onRoomState(state);
     this.showFoes();
   }
@@ -724,6 +760,7 @@ export class Game {
     }
     this.respawnAt = s.ra;
     this.bw = s.bw ?? null;
+    if (s.bw?.bk) this.applyBlocks(s.bw.bk);
     this.beds?.sync(this.bw);
     this.merchants?.sync(this.bw);
     // Bedwars : tintement quand des pièces arrivent (forge, récompense) ; pas pour un achat.
@@ -1345,6 +1382,7 @@ export class Game {
     if (controllable && s.alive) this.cam.look(look.dx, look.dy, this.settings.sensitivity, this.settings.invertY);
     const wk = this.input.consumeWeaponKey();
     const locked = this.local.state.lockedWeapon;
+    this.updateBuildMode(controllable, wk !== null);
     if (wk !== null && controllable && locked === NO_WEAPON) {
       const how = this.explosive ? keyLabel.mineExplosive() : keyLabel.mine();
       this.hud.showNotice(`Le piégeur n’a pas d’arme : ${how.toLowerCase()} pour poser une mine`, false, 1600);
@@ -1391,6 +1429,15 @@ export class Game {
       }
       // Corps à corps : couteau seul (ni visée, ni rechargement, ni grenade).
       if (s.alive && this.isKnife) k &= ~(KEY.aim | KEY.reload | KEY.grenade);
+      // Bedwars, mode construction : le tir pose un bloc (le serveur choisit la case comme l'aperçu).
+      if (s.alive && this.buildMode) {
+        k |= KEY.build;
+        if (this.buildType === STONE) k |= KEY.stone;
+        k &= ~(KEY.aim | KEY.reload);
+        const down = (k & KEY.fire) !== 0;
+        if (down && !this.buildFireHeld) this.onLocalBuildPress();
+        this.buildFireHeld = down;
+      } else this.buildFireHeld = false;
       const cmd: InputCmd = { s: this.local.nextSeq(), k, y: this.cam.yaw, p: this.cam.pitch, w: this.desiredWeapon };
       if (k & KEY.fire) cmd.rt = Math.round(this.net.renderTime());
       const prevPos = this.tmpV2.set(s.x, s.y, s.z).clone();
@@ -1400,7 +1447,7 @@ export class Game {
       const st = this.local.state;
       if (res.slashed) this.onLocalSlash();
       if (res.fired) this.onLocalFire(res.weapon, cmd.s, cmd.rt);
-      else if (!this.isKnife && k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
+      else if (!this.isKnife && !this.buildMode && k & KEY.fire && !st.trigger && st.mag[st.weapon] === 0 && st.reserve[st.weapon] === 0) this.audio.dryFire();
       if (res.reloadStarted && !wasReloading) this.audio.reload(WEAPONS[st.weapon]!.id);
       if (st.weapon !== prevWeapon) this.audio.switchWeapon();
       if (k & KEY.grenade && (!this.isTrapper || this.explosive)) this.onLocalGrenadeKey();
@@ -1497,7 +1544,8 @@ export class Game {
     const reloadProg = st.reload > 0 ? 1 - st.reload / w.reloadTime : -1;
     const switchProg = st.switchT > 0 ? 1 - st.switchT / w.switchTime : -1;
     this.viewModel.update(dt, {
-      weapon: this.isTrapper ? NO_WEAPON : this.isKnife ? KNIFE_WEAPON : st.weapon,
+      weapon: this.buildMode ? BLOCK_VIEW : this.isTrapper ? NO_WEAPON : this.isKnife ? KNIFE_WEAPON : st.weapon,
+      blockColor: this.buildType === STONE ? 0x9aa0aa : (PLAYER_COLORS[this.mySlot] ?? 0xffffff),
       speed,
       grounded: st.grounded,
       sprinting: st.sprinting,
@@ -1511,6 +1559,7 @@ export class Game {
     // Piégeur : fantôme de la prochaine mine (même calcul que le serveur).
     if (this.isTrapper && alive && !matchEnded) this.updateMinePreview();
     else this.mineVis.setPreview(null);
+    this.updateBlockPreview(alive && !matchEnded);
     this.huntVisual?.update();
     // Sans arme (proie de la chasse, joueur déguisé) : ni viseur ni munitions.
     this.hud.setProne((st.stance === STANCE.prone || st.stance === STANCE.prop) && alive && !matchEnded);
@@ -1552,6 +1601,7 @@ export class Game {
       owned: st.owned,
       coins: this.bw ? this.bw.c : null,
       armor: this.bw ? this.bw.ar : null,
+      blocks: this.bw ? { wool: this.bw.bl[0], stone: this.bw.bl[1], type: this.buildType, on: this.buildMode } : null,
     });
   }
 
@@ -1609,15 +1659,111 @@ export class Game {
         grenade: null,
       };
     }
+    // Bedwars : bouton BLOCS ; en construction, TIR devient POSER et VISER change de bloc.
+    const build = this.bw && playing ? { on: this.buildMode, type: this.buildType === STONE ? '🪨' : '🧶' } : null;
     return {
       fire: armed,
+      ...(this.buildMode && armed ? { fireLabel: { icon: '🧱', label: 'POSER' } } : {}),
       aim: armed,
-      reload: armed && !this.huntVisual,
+      reload: armed && !this.huntVisual && !this.buildMode,
       // Mort : le bouton SAUT sert au spectateur (joueur suivant).
       jump: playing || (!matchEnded && this.spectating !== null),
       ability,
       grenade,
+      build,
     };
+  }
+
+  // ------------------------------------------------------------ Blocs (Bedwars)
+  /** Modifications de blocs reçues : monde physique (prédiction), rendu, éclats et sons. */
+  private applyBlocks(bk: BlockDelta): void {
+    const r = applyBlockDelta(this.blockStates, this.blockRev, bk, (key, state, prev) => {
+      if (state < 0) this.physics.removeBlock(key);
+      else this.physics.addBlock(key);
+      this.blocksView?.set(key, state);
+      if (bk.full) return;
+      const [i, j, k] = keyCell(key);
+      const pos = new THREE.Vector3(i + 0.5, j + 0.5, k + 0.5);
+      if (state < 0 && prev >= 0) {
+        // Bloc brisé : éclats de sa couleur.
+        this.blocksSeenBroken++;
+        const color = this.blocksView?.colorOf(prev) ?? 0xffffff;
+        this.effects.puff(pos, color, 14, 2.2);
+        this.audio.blockBreak({ x: pos.x, y: pos.y, z: pos.z }, unpackBlock(prev).type === STONE);
+      } else if (prev < 0 && state >= 0) {
+        this.blocksSeenPlaced++;
+        this.audio.blockPlace({ x: pos.x, y: pos.y, z: pos.z });
+      }
+    });
+    if (r !== null) {
+      this.blockRev = r;
+      return;
+    }
+    // Modifications manquées (reconnexion, nouvelle arène) : liste complète, sans insister.
+    const now = performance.now();
+    if (now >= this.blockResyncAt) {
+      this.blockResyncAt = now + 1500;
+      this.socket.requestBlocks();
+    }
+  }
+
+  /**
+   * Bedwars : touche B (ou 6, ou bouton 🧱) pour construire ; un chiffre d'arme
+   * reprend les armes. Clic droit ou molette : laine ou pierre.
+   */
+  private updateBuildMode(controllable: boolean, weaponKey: boolean): void {
+    const toggle = this.input.consumeBuildToggle();
+    const typeToggle = this.input.consumeBlockTypeToggle();
+    const alive = this.local.state.alive;
+    const can = !!this.bw && alive && this.room?.phase !== 'matchEnd';
+    if (!can) {
+      this.buildMode = false;
+    } else if (controllable && toggle) {
+      this.buildMode = !this.buildMode;
+      this.audio.switchWeapon();
+      if (this.buildMode) {
+        const how = this.input.touch ? 'POSER pour poser un bloc, BLOC pour changer' : 'clic gauche : poser · clic droit : laine / pierre · B : armes';
+        this.hud.showNotice(`🧱 Construction : ${how}`, false, 2200);
+      }
+    } else if (weaponKey && this.buildMode) {
+      this.buildMode = false;
+    }
+    if (this.buildMode && controllable && typeToggle) this.toggleBlockType();
+    this.input.buildMode = this.buildMode;
+  }
+
+  private toggleBlockType(): void {
+    this.buildType = this.buildType === WOOL ? STONE : WOOL;
+    this.audio.click();
+    const have = this.bw ? this.bw.bl[this.buildType] : 0;
+    this.hud.showNotice(this.buildType === STONE ? `🪨 Pierre (${have}) : solide` : `🧶 Laine (${have}) : rapide à poser`, false, 1200);
+  }
+
+  /** Appui sur le tir en construction : prévient tout de suite s'il n'y a plus de blocs. */
+  private onLocalBuildPress(): void {
+    const have = this.bw ? this.bw.bl[this.buildType] : 0;
+    if (have > 0) return;
+    const other = this.bw ? this.bw.bl[this.buildType === WOOL ? STONE : WOOL] : 0;
+    const name = this.buildType === STONE ? 'pierre' : 'laine';
+    this.hud.showNotice(other > 0 ? `Plus de ${name} : change de bloc (clic droit) ou achète-en au marchand` : `Plus de ${name} : achète des blocs chez le marchand`, false, 1600);
+    this.audio.dryFire();
+  }
+
+  /** Bedwars : cube fantôme où ira le prochain bloc (même calcul que le serveur). */
+  private updateBlockPreview(active: boolean): void {
+    const view = this.blocksView;
+    if (!view) return;
+    if (!active || !this.buildMode || !this.bw) {
+      view.setGhost(null, 0, false, this.mySlot);
+      return;
+    }
+    const s = this.local.state;
+    const feet: Vec3 = [s.x, s.y - CENTER_TO_FEET, s.z];
+    const eye: Vec3 = [s.x, feet[1] + eyeHeightFor(s.stance, EYE_HEIGHT), s.z];
+    const cell = findBlockCell(this.physics, eye, aimDirection(this.cam.yaw, this.cam.pitch) as Vec3, feet);
+    const stock = this.bw.bl[this.buildType];
+    const inMe = !!cell && cellOverlapsPlayer(cell[0], cell[1], cell[2], feet, 0.42, CENTER_TO_FEET + 0.9);
+    view.setGhost(inMe ? null : cell, this.buildType, stock > 0, this.mySlot);
   }
 
   private hudGear() {
@@ -1746,6 +1892,7 @@ export class Game {
       grenades: this.myGear?.g ?? 0,
       hp: this.local.hp,
       ammoMissing: WEAPONS.some((w, i) => ownsWeapon(st, i) && (st.reserve[i] ?? 0) < w.reserve),
+      blocks: this.bw ? [this.bw.bl[0], this.bw.bl[1]] : [0, 0],
     };
   }
 
@@ -2296,6 +2443,16 @@ export class Game {
       owned: this.local.state.owned,
       shopOpen: this.shopOpen,
       purchases: this.purchases,
+      blocks: this.blockStates.size,
+      blockRev: this.blockRev,
+      blocksDrawn: this.blocksView?.count ?? null,
+      physicsBlocks: this.physics.blockCount,
+      blocksSeenPlaced: this.blocksSeenPlaced,
+      blocksSeenBroken: this.blocksSeenBroken,
+      buildMode: this.buildMode,
+      buildType: this.buildType,
+      blockStock: this.bw ? [...this.bw.bl] : null,
+      ghost: this.blocksView?.ghostCell ?? null,
       merchants: this.merchants?.merchantCount ?? null,
       forges: this.bw ? this.bw.f : null,
       usePrompt: this.hud.usePromptText,
@@ -2307,7 +2464,7 @@ export class Game {
       myMines: this.myMines,
       mines: this.mineVis.debug(),
       minePreview: this.mineVis.previewVisible,
-      viewWeapon: this.isTrapper ? NO_WEAPON : this.local.state.weapon,
+      viewWeapon: this.buildMode ? BLOCK_VIEW : this.isTrapper ? NO_WEAPON : this.local.state.weapon,
       pings: this.pings,
       gameMode: this.room?.mode,
       zone: this.zone,

@@ -39,8 +39,12 @@ export const KEY = {
   mine: 2048,
   /** Bedwars : détruire le lit visé (touche F, maintenue). */
   use: 4096,
+  /** Bedwars : mode construction (le tir pose un bloc au lieu de tirer). */
+  build: 8192,
+  /** Bedwars : type de bloc choisi (absent : laine, présent : pierre). */
+  stone: 16384,
 } as const;
-export const KEY_MASK = 8191;
+export const KEY_MASK = 32767;
 
 /** Commande d'entrée produite à chaque pas de simulation (60 Hz). */
 export interface InputCmd {
@@ -401,6 +405,23 @@ export interface BedwarsSnap {
   f: number[];
   /** 1 : je suis à côté du marchand de ma base (achat possible). */
   m: number;
+  /** Mes blocs en réserve : [laine, pierre]. */
+  bl: [number, number];
+  /** Blocs de l'arène : modifications depuis le dernier instantané reçu (absent : aucune). */
+  bk?: BlockDelta;
+}
+
+/**
+ * Bedwars : blocs posés. `o` liste des paires [clé de case, état] (voir
+ * `shared/sim/blocks.ts`) ; état -1 : bloc retiré. `full` : liste complète
+ * (le client efface tout avant de l'appliquer). `from` : révision attendue
+ * côté client (sinon il redemande la liste complète) ; `r` : nouvelle révision.
+ */
+export interface BlockDelta {
+  from: number;
+  r: number;
+  full?: 1;
+  o: number[];
 }
 
 /** Bedwars : un lit vient d'être détruit (`by` null : tous les lits tombent à la fin du temps). */
@@ -451,6 +472,8 @@ export interface ClientToServerEvents {
   input: (cmds: InputCmd[]) => void;
   /** Bedwars : achat chez le marchand (identifiant d'article, voir SHOP_ITEMS). */
   'shop:buy': (payload: { item: string }, ack: (res: ShopResult) => void) => void;
+  /** Bedwars : le client a manqué des modifications de blocs, il redemande la liste complète. */
+  'blocks:resync': () => void;
   'time:ping': (clientTime: number, ack: (serverTime: number) => void) => void;
 }
 

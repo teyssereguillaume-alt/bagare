@@ -2643,6 +2643,37 @@ html.touch .hud {
     background: #ffd23f;
   }
 }
+.gear-chip.blocks {
+  font-family: var(--font-title);
+  font-size: 20px;
+  gap: 8px;
+  padding: 4px 12px 4px 8px;
+  background: #f3e2cf;
+}
+.hud.touch .gear-chip.blocks kbd {
+  display: none;
+}
+.hud.building .weapon-slots {
+  opacity: 0.45;
+}
+.gear-chip.blocks.building {
+  background: #ffd23f;
+}
+.gear-chip.blocks .bk {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border-radius: 8px;
+  opacity: 0.55;
+}
+.gear-chip.blocks .bk.sel {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.7);
+}
+.gear-chip.blocks .bk-ico {
+  font-size: 18px;
+}
 .armor-row {
   position: absolute;
   left: 70px;
@@ -2686,6 +2717,23 @@ html.touch .hud {
 }
 .t-btn.use.shop {
   background: #ffd23f;
+}
+/* Bedwars : mode construction, à gauche de la grenade (en haut, loin du pouce qui tire). */
+.t-btn.build {
+  width: 52px;
+  height: 52px;
+  right: calc(var(--safe-r) + 74px);
+  top: 10px;
+  background: #c98b4f;
+  color: #fff;
+}
+.t-btn.build.on {
+  background: #ffd23f;
+  color: var(--ink);
+}
+.t-btn.aim.block {
+  background: #c98b4f;
+  color: #fff;
 }
 
 .shop {

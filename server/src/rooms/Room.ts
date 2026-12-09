@@ -255,6 +255,7 @@ export class Room {
     const slot = SLOTS.find((s) => this.members[s] === null) ?? 0;
     this.members[slot] = { sessionToken, name, socket, ready: false, wantsRematch: false, disconnectedAt: 0, cls: DEFAULT_CLASS };
     this.lastActivity = nowMs;
+    this.arena.resyncBlocks(slot);
     if (this.phase === 'matchEnd') this.resetToLobby();
     // Trop de monde pour le mode choisi (Chasse : à deux) : retour au mode par défaut.
     if (this.memberCount > this.modeConfig.maxPlayers) {
@@ -344,6 +345,7 @@ export class Room {
     m.disconnectedAt = 0;
     this.lastActivity = nowMs;
     log.info(`Salle ${this.code} : ${m.name} reconnecté`);
+    this.arena.resyncBlocks(slot);
     this.arena.players[slot]!.clearQueue();
     this.arena.players[slot]!.lastQueuedSeq = -1;
     this.resumeIfAllConnected(nowMs);
@@ -370,6 +372,7 @@ export class Room {
     const m = this.members[slot];
     if (!m) return;
     m.socket = socket;
+    this.arena.resyncBlocks(slot);
     this.arena.players[slot]!.clearQueue();
     this.arena.players[slot]!.lastQueuedSeq = -1;
     this.broadcastState(nowMs);
@@ -752,6 +755,11 @@ export class Room {
     const res = this.arena.buy(slot, item);
     if (res.ok) log.debug(`Salle ${this.code} : joueur ${slot} achète « ${item} »`);
     return res;
+  }
+
+  /** Le client a manqué des modifications de blocs : liste complète au prochain instantané. */
+  resyncBlocks(slot: PlayerSlot): void {
+    this.arena.resyncBlocks(slot);
   }
 
   /** Un lit est détruit : tout le monde est prévenu. */

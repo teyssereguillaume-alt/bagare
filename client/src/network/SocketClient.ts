@@ -71,6 +71,11 @@ export class SocketClient {
     return this.ack<ShopResult>((cb) => this.socket.emit('shop:buy', { item }, cb), 4000).catch((e: Error): ShopResult => ({ ok: false, msg: e.message }));
   }
 
+  /** Bedwars : redemande la liste complète des blocs (modifications manquées). */
+  requestBlocks(): void {
+    if (this.socket.connected) this.socket.emit('blocks:resync');
+  }
+
   private ack<T>(send: (cb: (res: T) => void) => void, timeoutMs = 6000): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.socket.connected) {

@@ -23,6 +23,9 @@ export interface PelletResult {
   damage: number;
   /** Joueur touché par ce plomb (-1 : aucun). */
   victim: number;
+  /** Bedwars : bloc touché par ce plomb (clé de case) et dégâts qu'il reçoit. */
+  block?: number;
+  blockDamage?: number;
 }
 
 /** Dégâts infligés à un joueur par un tir (tous plombs confondus). */
@@ -102,7 +105,12 @@ export function resolveHitscan(
       pellets.push({ end, hit: true, head: best.head, damage: dmg, victim: bestSlot });
     } else {
       const end: Vec3 = wall ? wall.point : [origin[0] + dir[0] * maxD, origin[1] + dir[1] * maxD, origin[2] + dir[2] * maxD];
-      pellets.push({ end, hit: false, head: false, damage: 0, victim: -1 });
+      const pellet: PelletResult = { end, hit: false, head: false, damage: 0, victim: -1 };
+      if (wall?.block !== undefined) {
+        pellet.block = wall.block;
+        pellet.blockDamage = damageAtDistance(weapon, wall.dist);
+      }
+      pellets.push(pellet);
     }
   }
   let total = 0;

@@ -112,8 +112,13 @@ export function makeWeaponModel(id: WeaponId, outline = true): WeaponModel {
   return { group: g, muzzle, mag };
 }
 
+/** Bedwars : « arme » affichée en mode construction (un bloc dans la main). */
+export const BLOCK_VIEW = -4;
+
 export interface ViewModelState {
   weapon: number;
+  /** Bedwars : couleur du bloc tenu en mode construction. */
+  blockColor?: number;
   speed: number;
   grounded: boolean;
   sprinting: boolean;
@@ -154,6 +159,8 @@ export class WeaponViewModel {
   private readonly tmp = new THREE.Vector3();
   /** Piégeur : mine tenue en main (pas d'arme). */
   private readonly heldMine: THREE.Group;
+  private readonly heldBlock: THREE.Mesh;
+  private readonly heldBlockMat = toon(0xffffff, { key: 'held-block' }).clone();
   /** Corps à corps : couteau en main, geste de coup (1 → 0) et sens du dernier coup. */
   private readonly heldKnife: THREE.Group;
   private slashT = 0;
@@ -184,6 +191,12 @@ export class WeaponViewModel {
     this.heldMine = buildHeldMine();
     this.heldMine.visible = false;
     this.pivot.add(this.heldMine);
+    this.heldBlock = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), this.heldBlockMat);
+    addOutline(this.heldBlock, 0.008);
+    this.heldBlock.position.set(0.03, 0.02, -0.04);
+    this.heldBlock.rotation.set(0.2, 0.6, 0);
+    this.heldBlock.visible = false;
+    this.pivot.add(this.heldBlock);
     this.heldKnife = buildHeldKnife();
     this.heldKnife.visible = false;
     this.pivot.add(this.heldKnife);
@@ -256,7 +269,9 @@ export class WeaponViewModel {
     this.pivot.visible = s.visible;
     if (!s.visible) return;
     this.setWeapon(s.weapon);
-    this.heldMine.visible = s.weapon < 0 && s.weapon !== KNIFE_WEAPON;
+    this.heldMine.visible = s.weapon < 0 && s.weapon !== KNIFE_WEAPON && s.weapon !== BLOCK_VIEW;
+    this.heldBlock.visible = s.weapon === BLOCK_VIEW;
+    if (s.weapon === BLOCK_VIEW && s.blockColor !== undefined) this.heldBlockMat.color.setHex(s.blockColor);
     this.heldKnife.visible = s.weapon === KNIFE_WEAPON;
     if (s.weapon === KNIFE_WEAPON) {
       this.updateHeldKnife(dt, s);

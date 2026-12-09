@@ -52,6 +52,12 @@ export class ServerPlayer {
   centerT = 0;
   /** Bedwars : éliminé (plus de réapparition). */
   out = false;
+  /** Bedwars : blocs en réserve (laine, pierre) et délai avant la prochaine pose (s). */
+  wool = 0;
+  stone = 0;
+  placeT = 0;
+  /** Bedwars : révision des blocs déjà envoyée à ce joueur (-1 : liste complète à envoyer). */
+  sentBlockRev = -1;
   /** Chasse : dernière position montrée à l'adversaire quand la proie était visible. */
   huntSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
 

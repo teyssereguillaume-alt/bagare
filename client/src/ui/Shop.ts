@@ -1,9 +1,10 @@
 /**
  * Bedwars : boutique du marchand. S'ouvre à côté du marchand de sa base
- * (touche F, ou bouton 🛒 sur téléphone). Au clavier, les touches 1 à 8
- * achètent ; au doigt, on touche l'article. Le serveur valide chaque achat.
+ * (touche F, ou bouton 🛒 sur téléphone). Au clavier, les touches 1 à 9
+ * puis 0 achètent ; au doigt, on touche l'article. Le serveur valide chaque achat.
  */
 import { ECONOMY, SHOP_ITEMS, type ShopItem } from '@shared/constants/bedwars';
+import { BLOCK } from '@shared/sim/blocks';
 import { MAX_HEALTH } from '@shared/constants/game';
 import { WEAPONS } from '@shared/constants/weapons';
 import { h } from './dom';
@@ -17,6 +18,8 @@ export interface ShopStock {
   hp: number;
   /** Une réserve de munitions (d'une arme possédée) n'est pas pleine. */
   ammoMissing: boolean;
+  /** Blocs en réserve : [laine, pierre]. */
+  blocks: [number, number];
 }
 
 /** Raison pour laquelle un article ne peut pas être acheté (null : achetable). */
@@ -26,6 +29,7 @@ export function shopBlock(item: ShopItem, s: ShopStock): string | null {
   if (item.id === 'grenade' && s.grenades >= ECONOMY.grenadeMax) return 'MAX';
   if (item.id === 'heal' && s.hp >= MAX_HEALTH) return 'PLEIN';
   if (item.id === 'ammo' && !s.ammoMissing) return 'PLEIN';
+  if (item.blocks && s.blocks[item.blocks[0]]! >= BLOCK.carry[item.blocks[0]]!) return 'PLEIN';
   if (s.coins < item.price) return 'TROP CHER';
   return null;
 }
@@ -55,7 +59,7 @@ export class ShopPanel {
       const row = h(
         'button',
         { class: 'shop-item', type: 'button', 'data-item': item.id },
-        h('kbd', {}, String(i + 1)),
+        h('kbd', {}, String((i + 1) % 10)),
         h('span', { class: 'shop-icon' }, item.icon),
         h('span', { class: 'shop-text' }, h('span', { class: 'shop-name' }, item.weapon >= 0 ? WEAPONS[item.weapon]!.name : item.name.toUpperCase()), h('span', { class: 'shop-desc' }, item.desc)),
         h('span', { class: 'shop-price' }, `🪙 ${item.price}`),

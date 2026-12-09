@@ -49,7 +49,7 @@ export const ECONOMY = {
   grenadeMax: 3,
 } as const;
 
-export type ShopItemId = 'rifle' | 'shotgun' | 'sniper' | 'launcher' | 'armor' | 'grenade' | 'heal' | 'ammo';
+export type ShopItemId = 'rifle' | 'shotgun' | 'sniper' | 'launcher' | 'armor' | 'grenade' | 'heal' | 'ammo' | 'wool' | 'stone';
 
 export interface ShopItem {
   id: ShopItemId;
@@ -60,9 +60,11 @@ export interface ShopItem {
   desc: string;
   /** Arme débloquée (index dans WEAPONS), sinon -1. */
   weapon: number;
+  /** Blocs fournis : type (0 laine, 1 pierre) et nombre. */
+  blocks?: [number, number];
 }
 
-/** Catalogue du marchand (dans l'ordre des touches 1 à 8). */
+/** Catalogue du marchand (dans l'ordre des touches 1 à 9, puis 0). */
 export const SHOP_ITEMS: readonly ShopItem[] = [
   { id: 'rifle', name: 'Tornade', icon: '🔫', price: 12, desc: 'Fusil d’assaut automatique', weapon: 1 },
   { id: 'shotgun', name: 'Cracheur', icon: '💥', price: 14, desc: 'Fusil à pompe, ravageur de près', weapon: 2 },
@@ -72,6 +74,8 @@ export const SHOP_ITEMS: readonly ShopItem[] = [
   { id: 'grenade', name: 'Grenade', icon: '💣', price: 6, desc: '+1 grenade (3 au plus)', weapon: -1 },
   { id: 'heal', name: 'Soin', icon: '❤️', price: 5, desc: 'Vie remise à 100', weapon: -1 },
   { id: 'ammo', name: 'Munitions', icon: '📦', price: 4, desc: 'Recharge les réserves de tes armes', weapon: -1 },
+  { id: 'wool', name: 'Laine', icon: '🧶', price: 4, desc: '+16 blocs de laine (vite cassés)', weapon: -1, blocks: [0, 16] },
+  { id: 'stone', name: 'Pierre', icon: '🪨', price: 8, desc: '+8 blocs de pierre (5 fois plus solides)', weapon: -1, blocks: [1, 8] },
 ];
 
 export function shopItem(id: string): ShopItem | undefined {

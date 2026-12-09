@@ -1,5 +1,5 @@
-// Test navigateur du mode « Bedwars » (étapes 1 et 2 : îles, lits,
-// réapparition, élimination ; pièces, forges, marchand et boutique). Alice (ordinateur) crée la salle, Bob la rejoint sur un
+// Test navigateur du mode « Bedwars » (étapes 1 à 3 : îles, lits,
+// réapparition, élimination ; pièces, forges, marchand et boutique ; blocs). Alice (ordinateur) crée la salle, Bob la rejoint sur un
 // téléphone. Vérifie, sur un vrai serveur : Archipel grisé hors Bedwars, imposé
 // en Bedwars ; deux lits affichés ; réapparition tant que le lit est debout ;
 // lit adverse détruit en maintenant F (invite + jauge) ; bouton « 🛏️ LIT » sur
@@ -11,8 +11,9 @@
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { startServer } from '../server/src/index';
-import { CENTER_TO_FEET } from '@shared/constants/game';
+import { CENTER_TO_FEET, EYE_HEIGHT } from '@shared/constants/game';
 import { BEDWARS, ECONOMY } from '@shared/constants/bedwars';
+import { BLOCK, STONE, WOOL, cellKey, keyCell } from '@shared/sim/blocks';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -276,6 +277,140 @@ try {
     return i.owned === 1 && i.weapon === 0 ? i : null;
   }, 3000);
   check('Après une mort : retour au pistolet seul, armure perdue, pièces gardées (+4 pour Bob)', !!after && pa.armor === 0 && pa.coins === coinsBefore && pb.coins === bCoins + 4, `pièces Alice ${pa.coins}, Bob ${pb.coins}`);
+
+  // ------------------------------------------------------------ Étape 3 : blocs
+  // Pierre achetée au clavier (touche 0 : dixième article).
+  pa.coins = 20;
+  await look(A, -0.2, atMerchant(pa, 0));
+  await until(async () => ((await info(A)).usePrompt?.includes('boutique') ? true : null), 3000);
+  await A.p.keyboard.press('KeyF');
+  await until(async () => ((await visible(A, '.shop')) ? true : null), 2000);
+  const rows = await A.p.evaluate(() => Array.from(document.querySelectorAll('.shop-item')).map((e) => `${e.querySelector('kbd')!.textContent}:${(e as HTMLElement).dataset.item}`));
+  await A.p.keyboard.press('Digit0');
+  const stoneBought = await until(() => (pa.stone === 8 ? true : null), 3000);
+  await A.p.keyboard.press('KeyF');
+  await until(async () => ((await visible(A, '.shop')) ? null : true), 2000);
+  check(
+    'Boutique : 10 articles (laine en 9, pierre en 0) ; la touche 0 achète 8 blocs de pierre',
+    rows.length === 10 && rows[8] === '9:wool' && rows[9] === '0:stone' && !!stoneBought && pa.coins === 12,
+    rows.slice(8).join(' '),
+  );
+
+  // Au bord intérieur de son île, regard vers le bas, face au centre.
+  const sp0 = arena.map.bases[arena.bases[0]].spawn;
+  const edgeR = 30 - 5.5 + 0.6;
+  Object.assign(pa.sim, { x: Math.sin(sp0.yaw) * edgeR, y: CENTER_TO_FEET, z: Math.cos(sp0.yaw) * edgeR, vx: 0, vy: 0, vz: 0 });
+  await look(A, -0.95, sp0.yaw);
+  await sleep(500);
+  const kit = await text(A, '.gear-chip.blocks .bk.wool');
+  await A.p.keyboard.press('KeyB');
+  const ghost = await until(async () => {
+    const i = await info(A);
+    return i.buildMode && i.ghost ? i : null;
+  }, 2000);
+  await sleep(200);
+  await A.p.screenshot({ path: `${SHOTS}/102-bedwars-construction.png` });
+  check(
+    'B : mode construction (arme rangée), cube fantôme au-dessus du vide devant l’île ; 24 laines au départ (HUD)',
+    !!ghost && ghost.ghost[1] === -1 && kit.includes(String(BLOCK.startWool)) && (await visible(A, '.gear-chip.blocks.building')),
+    `${kit} • case ${ghost?.ghost}`,
+  );
+
+  // Un clic : un bloc de laine dans la case montrée, chez les deux joueurs (rendu et physique).
+  await A.p.mouse.down();
+  await sleep(60);
+  await A.p.mouse.up();
+  const placed = await until(() => (arena.blocks.size === 1 ? true : null), 2000);
+  const firstKey = [...arena.blocks.keys()][0] as number;
+  const cell = keyCell(firstKey);
+  const blockSynced = await until(async () => {
+    const [x, y] = [await info(A), await info(B)];
+    return x.blocks === 1 && y.blocks === 1 && x.physicsBlocks === 1 && y.physicsBlocks === 1 && x.blocksDrawn === 1 && y.blocksDrawn === 1 ? true : null;
+  }, 3000);
+  const chipAfter = await until(async () => {
+    const t = await text(A, '.gear-chip.blocks .bk.wool');
+    return t.includes(String(BLOCK.startWool - 1)) ? t : null;
+  }, 2000);
+  check(
+    'Clic : un bloc de laine posé dans la case montrée ; réserve 23 ; vu par Alice et Bob (rendu + physique)',
+    !!placed && !!blockSynced && !!chipAfter && JSON.stringify(cell) === JSON.stringify(ghost?.ghost) && pa.wool === BLOCK.startWool - 1 && arena.blocks.get(firstKey).type === WOOL,
+    `case ${cell} (aperçu ${ghost?.ghost})`,
+  );
+
+  // Clic droit : pierre ; un clic pose un bloc de pierre.
+  await A.p.mouse.down({ button: 'right' });
+  await sleep(60);
+  await A.p.mouse.up({ button: 'right' });
+  const stoneSel = await until(async () => ((await info(A)).buildType === STONE && (await visible(A, '.gear-chip.blocks .bk.stone.sel')) ? true : null), 2000);
+  await A.p.mouse.down();
+  await sleep(60);
+  await A.p.mouse.up();
+  const stonePlaced = await until(() => ([...arena.blocks.values()].some((b: any) => b.type === STONE) ? true : null), 2000);
+  check('Clic droit : la pierre est choisie (HUD) ; un clic pose un bloc de pierre, réserve 7', !!stoneSel && !!stonePlaced && pa.stone === 7, `${arena.blocks.size} blocs`);
+
+  // Debout sur le bloc de laine, au-dessus du vide : la prédiction locale le porte comme le serveur.
+  await A.p.keyboard.press('KeyB');
+  const top = cell[1] + 1 + CENTER_TO_FEET;
+  for (const k of [...arena.blocks.keys()]) if (k !== firstKey) arena.damageBlock(k, 1000);
+  Object.assign(pa.sim, { x: cell[0] + 0.5, y: top, z: cell[2] + 0.5, vx: 0, vy: 0, vz: 0 });
+  await sleep(1200);
+  const heights: number[] = [];
+  for (let n = 0; n < 6; n++) {
+    heights.push((await info(A)).pos[1]);
+    await sleep(120);
+  }
+  await A.p.screenshot({ path: `${SHOTS}/103-bedwars-sur-le-bloc.png` });
+  check(
+    'Debout sur un bloc au-dessus du vide : ni chute ni à-coups (prédiction du client = serveur)',
+    pa.sim.alive && Math.abs(pa.sim.y - top) < 0.1 && heights.every((y) => Math.abs(y - top) < 0.1) && !(await info(A)).buildMode,
+    heights.map((y) => y.toFixed(2)).join(' '),
+  );
+
+  // Les balles cassent les blocs : deux balles de pistolet brisent la laine (éclats chez Bob aussi).
+  Object.assign(pa.sim, { x: sp0.pos[0], y: CENTER_TO_FEET, z: sp0.pos[2], vx: 0, vy: 0, vz: 0 });
+  arena.damageBlock(firstKey, 1000);
+  await sleep(500);
+  const eyeY = CENTER_TO_FEET + EYE_HEIGHT - CENTER_TO_FEET;
+  const bx = Math.floor(sp0.pos[0] - Math.sin(sp0.yaw) * 3.5);
+  const bz = Math.floor(sp0.pos[2] - Math.cos(sp0.yaw) * 3.5);
+  const target = cellKey(bx, Math.floor(eyeY), bz);
+  arena.addBlockAt(target, 1, WOOL);
+  const dx = bx + 0.5 - pa.sim.x;
+  const dy = Math.floor(eyeY) + 0.5 - (pa.sim.y - CENTER_TO_FEET + EYE_HEIGHT);
+  const dz = bz + 0.5 - pa.sim.z;
+  await A.p.keyboard.press('Digit1');
+  await look(A, Math.atan2(dy, Math.hypot(dx, dz)), Math.atan2(-dx, -dz));
+  const brokenBefore = (await info(B)).blocksSeenBroken;
+  await sleep(600);
+  for (let n = 0; n < 2; n++) {
+    await A.p.mouse.down();
+    await sleep(60);
+    await A.p.mouse.up();
+    await sleep(350);
+  }
+  const shotDown = await until(() => (!arena.blocks.has(target) ? true : null), 2000);
+  const bSaw = await until(async () => {
+    const i = await info(B);
+    return i.blocks === 0 && i.physicsBlocks === 0 && i.blocksSeenBroken > brokenBefore ? i : null;
+  }, 3000);
+  check('Deux balles de pistolet brisent un bloc de laine ; il disparaît chez Bob (rendu, physique, éclats)', !!shotDown && !!bSaw, `${arena.blocks.size} bloc(s) restant(s)`);
+
+  // Téléphone : bouton 🧱 BLOCS ; en construction, TIR devient POSER et VISER change de bloc.
+  const bBuildBtn = await until(async () => ((await visible(B, '.t-btn.build')) ? true : null), 3000);
+  await B.p.locator('.t-btn.build').tap();
+  const bBuilding = await until(async () => ((await info(B)).buildMode ? true : null), 2000);
+  const fireLbl = await text(B, '.t-btn.fire .t-lbl');
+  const aimLbl = await text(B, '.t-btn.aim .t-lbl');
+  await B.p.screenshot({ path: `${SHOTS}/104-bedwars-construction-mobile.png` });
+  await B.p.locator('.t-btn.aim').tap();
+  const bStone = await until(async () => ((await info(B)).buildType === STONE ? true : null), 2000);
+  await B.p.locator('.t-btn.build').tap();
+  const bOff = await until(async () => (!(await info(B)).buildMode ? true : null), 2000);
+  check(
+    'Téléphone : bouton « 🧱 BLOCS » ; en construction TIR devient « POSER », VISER devient « BLOC » (laine ↔ pierre) ; nouvel appui : retour aux armes',
+    !!bBuildBtn && !!bBuilding && fireLbl === 'POSER' && aimLbl === 'BLOC' && !!bStone && !!bOff,
+    `${fireLbl} / ${aimLbl}`,
+  );
 
   // ------------------------------------------------------------ Alice détruit le lit de Bob (F maintenu)
   const besideBed = (p: any, owner: number) => {

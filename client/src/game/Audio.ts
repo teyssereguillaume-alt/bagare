@@ -451,6 +451,24 @@ export class AudioEngine {
     this.tone(out, t + 0.07, 0.16, 'square', 2093, 2093, 0.18);
   }
 
+  /** Bedwars : un bloc est posé (petit choc mat). */
+  blockPlace(pos: Vec3 | null): void {
+    const out = this.spatial(pos, 0.5);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, 0.06, 0.7, 'lowpass', 900, 0.6, 300);
+    this.tone(out, t, 0.06, 'triangle', 220, 140, 0.3);
+  }
+
+  /** Bedwars : un bloc se brise (laine étouffée, pierre plus sèche). */
+  blockBreak(pos: Vec3 | null, stone: boolean): void {
+    const out = this.spatial(pos, 0.7);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.noise(out, t, stone ? 0.22 : 0.16, stone ? 0.9 : 0.6, 'lowpass', stone ? 2600 : 900, 0.7, stone ? 600 : 200);
+    if (stone) this.tone(out, t, 0.1, 'square', 320, 120, 0.2);
+  }
+
   /** Bedwars : un lit vole en éclats (craquement de bois + souffle). */
   bedBreak(pos: Vec3 | null): void {
     const out = this.spatial(pos, pos ? 1.2 : 0.8);

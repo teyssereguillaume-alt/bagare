@@ -96,7 +96,9 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
   const trapper = s.lockedWeapon === NO_WEAPON;
   // Corps à corps : couteau en main, aucune arme à feu (ni visée, ni rechargement).
   const knife = s.lockedWeapon === KNIFE_WEAPON;
-  const unarmed = prone || s.stance === STANCE.prop || trapper || knife;
+  // Bedwars : en mode construction, le tir pose un bloc (géré par le serveur), pas de balle.
+  const building = (k & KEY.build) !== 0;
+  const unarmed = prone || s.stance === STANCE.prop || trapper || knife || building;
   s.aiming = active && !unarmed && (k & KEY.aim) !== 0 && s.switchT <= 0;
   s.sprinting = active && !restricted && ((k & KEY.sprint) !== 0 || trapper) && fwd > 0 && !s.aiming;
   let maxSpeed = s.sprinting ? SPRINT_SPEED : WALK_SPEED;

@@ -32,5 +32,9 @@ export const keyLabel = {
   use: () => (touch ? '🛏️ LIT' : 'F'),
   /** Bedwars : ouvrir la boutique à côté du marchand. */
   shop: () => (touch ? 'bouton 🛒 BOUTIQUE' : 'touche F'),
+  /** Bedwars : mode construction, pose et changement de bloc. */
+  build: () => (touch ? 'bouton 🧱 BLOCS' : 'B (ou 6)'),
+  place: () => (touch ? 'POSER' : 'clic gauche'),
+  blockType: () => (touch ? 'BLOC' : 'clic droit ou molette'),
   resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
 };

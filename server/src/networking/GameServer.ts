@@ -275,6 +275,12 @@ export class GameServer {
       ack(ctx ? ctx.room.buy(ctx.slot, payload.item) : { ok: false, msg: 'Pas de partie en cours' });
     });
 
+    socket.on('blocks:resync', () => {
+      if (!this.limit(socket, 'resync')) return;
+      const ctx = this.roomOf(socket);
+      ctx?.room.resyncBlocks(ctx.slot);
+    });
+
     socket.on('time:ping', (_clientTime, ack) => {
       if (typeof ack !== 'function') return;
       if (!this.limit(socket, 'ping')) return;
