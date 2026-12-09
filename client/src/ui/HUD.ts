@@ -342,11 +342,13 @@ export class HUD {
     // Chasse : ni vie, ni atout, ni grenade, une seule arme (masqués).
     this.el.classList.toggle('hunt', getMode(s.mode).hunt);
     // Emplacements occupés : la moitié à gauche du chrono, le reste à droite.
+    // Bedwars en équipes : Rouge à gauche, Bleu à droite.
     const slots = SLOTS.filter((i) => s.players[i]);
+    const teams = !!s.teams;
     const half = Math.ceil(slots.length / 2);
-    const left = slots.slice(0, half);
-    const right = slots.slice(half);
-    const key = `${left.join(',')}|${right.join(',')}`;
+    const left = teams ? slots.filter((i) => s.team[i] === 0) : slots.slice(0, half);
+    const right = teams ? slots.filter((i) => s.team[i] !== 0) : slots.slice(half);
+    const key = `${left.join(',')}|${right.join(',')}|${teams}`;
     if (key !== this.layoutKey) {
       this.layoutKey = key;
       const place = (side: HTMLDivElement, list: readonly number[], isLeft: boolean) => {
@@ -372,6 +374,8 @@ export class HUD {
       b.sc.textContent = String(score);
       b.conn.classList.toggle('off', !p.connected);
       b.box.classList.toggle('me', s.you === i);
+      b.box.classList.toggle('team0', teams && s.team[i] === 0);
+      b.box.classList.toggle('team1', teams && s.team[i] === 1);
       // Pastilles pour les petits scores ; au-delà, le score affiché suffit.
       b.pips.replaceChildren(...(s.target <= 10 && slots.length <= 2 ? Array.from({ length: s.target }, (_, k) => h('span', { class: `pip${k < score ? ' on' : ''}` })) : []));
     }

@@ -6,6 +6,7 @@
 import { COUNTDOWN_S, MAX_PLAYERS, MIN_PLAYERS, RECONNECT_GRACE_S, RESUME_DELAY_S, ROUND_END_S } from '@shared/constants/game';
 import { DEFAULT_CLASS, effectiveClass, getClass, isClassId, type ClassId } from '@shared/constants/classes';
 import { HIDESEEK } from '@shared/constants/hideseek';
+import { TEAMS, TEAM_COUNT } from '@shared/constants/bedwars';
 import { HUNT, HUNT_PART_NAMES } from '@shared/constants/hunt';
 import { DEFAULT_MODE, ZONE, getMode, gunGameWeapon, isModeId, type ModeConfig, type ModeId } from '@shared/constants/modes';
 import type { Vec3 } from '@shared/sim/hitbox';
@@ -68,6 +69,13 @@ export class Room {
   respawnAt: number[] = perSlot(0);
   /** Bedwars : joueurs éliminés pour de bon (morts sans lit). */
   eliminated: boolean[] = perSlot(false);
+  /** Bedwars : format Équipes (Rouge contre Bleu) choisi dans le salon. */
+  teamMode = false;
+  /** Équipe de chaque membre (0 : Rouge, 1 : Bleu ; -1 : place libre). */
+  team: number[] = perSlot(-1);
+  /** Le match en cours (ou terminé) se joue-t-il en équipes ? */
+  private matchTeams = false;
+  matchWinnerTeam: number | null = null;
   /** Joueurs du match en cours (emplacements occupés au départ, moins ceux qui sont partis). */
   participants: PlayerSlot[] = [];
   /** Auteur de la dernière élimination de chaque joueur (null : chute, auto-élimination). */
@@ -118,6 +126,82 @@ export class Room {
   /** Emplacements occupés. */
   get occupied(): PlayerSlot[] {
     return SLOTS.filter((s) => this.members[s] !== null);
+  }
+
+  /** Format Équipes actif (seulement en Bedwars). */
+  get teamsOn(): boolean {
+    return this.teamMode && this.modeConfig.bedwars;
+  }
+
+  private teamSize(t: number, except: PlayerSlot | null = null): number {
+    return this.occupied.filter((s) => s !== except && this.team[s] === t).length;
+  }
+
+  /** Équipe la moins nombreuse (Rouge en cas d'égalité). */
+  private smallerTeam(except: PlayerSlot | null = null): number {
+    let best = 0;
+    for (let t = 1; t < TEAM_COUNT; t++) if (this.teamSize(t, except) < this.teamSize(best, except)) best = t;
+    return best;
+  }
+
+  /** Rééquilibre les équipes : jamais plus d'un joueur d'écart (les derniers arrivés changent de camp). */
+  private balanceTeams(): void {
+    for (const s of this.occupied) if (this.team[s]! < 0 || this.team[s]! >= TEAM_COUNT) this.team[s] = this.smallerTeam(s);
+    for (let guard = 0; guard < 8; guard++) {
+      const sizes = Array.from({ length: TEAM_COUNT }, (_, t) => this.teamSize(t));
+      const big = sizes.indexOf(Math.max(...sizes));
+      const small = sizes.indexOf(Math.min(...sizes));
+      if (sizes[big]! - sizes[small]! <= 1) return;
+      const mover = this.occupied.filter((s) => this.team[s] === big).pop()!;
+      this.team[mover] = small;
+    }
+  }
+
+  /** Bedwars : choix du format Solo ou Équipes (par n'importe quel joueur, dans le salon). */
+  setTeams(slot: PlayerSlot, on: boolean, nowMs: number): boolean {
+    const m = this.members[slot];
+    if (!m || this.phase !== 'lobby') return false;
+    this.lastActivity = nowMs;
+    if (!this.modeConfig.bedwars) {
+      this.sendTo(slot, 'notice', { message: 'Le format Équipes est réservé au mode Bedwars.' });
+      return false;
+    }
+    if (on === this.teamMode) return true;
+    this.teamMode = on;
+    if (on) {
+      // Répartition automatique, en alternance : Rouge, Bleu, Rouge…
+      this.occupied.forEach((s, i) => (this.team[s] = i % TEAM_COUNT));
+    }
+    for (const mm of this.members) if (mm) mm.ready = false;
+    this.noticeOthers(slot, `${m.name} a choisi le format « ${on ? 'Équipes' : 'Solo'} ».`);
+    log.info(`Salle ${this.code} : format ${on ? 'équipes' : 'solo'}`);
+    this.broadcastState(nowMs);
+    return true;
+  }
+
+  /**
+   * Bedwars en équipes : changer d'équipe. Refusé si l'écart dépasse deux
+   * joueurs ; un écart de deux (le temps d'un échange) est corrigé au lancement.
+   */
+  setTeam(slot: PlayerSlot, team: number, nowMs: number): boolean {
+    const m = this.members[slot];
+    if (!m || this.phase !== 'lobby' || !this.teamsOn) return false;
+    if (!Number.isInteger(team) || team < 0 || team >= TEAM_COUNT) return false;
+    this.lastActivity = nowMs;
+    if (this.team[slot] === team) return true;
+    // Écart de deux permis le temps d'un échange (2 contre 2 : l'un passe, puis l'autre) ;
+    // au lancement, les équipes sont rééquilibrées s'il le faut.
+    const after = Array.from({ length: TEAM_COUNT }, (_, t) => this.teamSize(t, slot) + (t === team ? 1 : 0));
+    if (Math.max(...after) - Math.min(...after) > 2) {
+      this.sendTo(slot, 'notice', { message: `Équipe ${TEAMS[team]!.name} déjà au complet : les équipes seraient déséquilibrées.` });
+      this.broadcastState(nowMs);
+      return false;
+    }
+    this.team[slot] = team;
+    for (const mm of this.members) if (mm) mm.ready = false;
+    log.info(`Salle ${this.code} : joueur ${slot} -> équipe ${TEAMS[team]!.name}`);
+    this.broadcastState(nowMs);
+    return true;
   }
 
   /** Message à tous les membres sauf `except`. */
@@ -254,6 +338,7 @@ export class Room {
   addMember(sessionToken: string, name: string, socket: MemberSocket, nowMs: number): PlayerSlot {
     const slot = SLOTS.find((s) => this.members[s] === null) ?? 0;
     this.members[slot] = { sessionToken, name, socket, ready: false, wantsRematch: false, disconnectedAt: 0, cls: DEFAULT_CLASS };
+    this.team[slot] = this.smallerTeam(slot);
     this.lastActivity = nowMs;
     this.arena.resyncBlocks(slot);
     if (this.phase === 'matchEnd') this.resetToLobby();
@@ -286,6 +371,8 @@ export class Room {
       for (const mm of this.members) if (mm) mm.ready = false;
       if (this.memberCount === 0) this.resetToLobby();
     }
+    this.team[slot] = -1;
+    if (!this.inMatch) this.balanceTeams();
     this.broadcastState(nowMs);
   }
 
@@ -437,6 +524,10 @@ export class Room {
     this.respawnAt = perSlot(0);
     this.eliminated = perSlot(false);
     this.lastKiller = perSlot<PlayerSlot | null>(null);
+    this.matchWinnerTeam = null;
+    this.matchTeams = this.teamsOn;
+    if (this.matchTeams) this.balanceTeams();
+    this.arena.teams = SLOTS.map((s) => (this.matchTeams && this.participants.includes(s) ? this.team[s]! : -1));
     for (const m of this.members) {
       if (m) {
         m.ready = false;
@@ -768,9 +859,30 @@ export class Room {
     this.broadcast('bed', { owner, by });
   }
 
-  /** Fin du match quand il ne reste qu'un joueur en jeu. Renvoie vrai si le match est fini. */
+  /** Équipes encore en jeu (format Équipes) et leurs survivants. */
+  private teamsAlive(): Map<number, PlayerSlot[]> {
+    const out = new Map<number, PlayerSlot[]>();
+    for (const s of this.bedwarsAlive.filter((x) => this.members[x])) {
+      const t = this.team[s]!;
+      out.set(t, [...(out.get(t) ?? []), s]);
+    }
+    return out;
+  }
+
+  /**
+   * Fin du match quand il ne reste qu'un joueur en jeu (ou une seule équipe).
+   * Renvoie vrai si le match est fini.
+   */
   private checkBedwarsWinner(nowMs: number): boolean {
     if (this.phase !== 'playing' && this.phase !== 'sudden') return false;
+    if (this.matchTeams) {
+      const alive = this.teamsAlive();
+      if (alive.size > 1) return false;
+      const [survivors] = [...alive.values()];
+      if (survivors) this.endMatch(survivors[0]!, 'lastStanding', nowMs);
+      else this.endMatch(-1, 'draw', nowMs);
+      return true;
+    }
     const left = this.bedwarsAlive.filter((s) => this.members[s]);
     if (left.length > 1) return false;
     if (left.length === 1) this.endMatch(left[0]!, 'lastStanding', nowMs);
@@ -788,6 +900,17 @@ export class Room {
 
   /** Fin du match au temps : le survivant avec le plus d'éliminations, puis de dégâts, l'emporte. */
   private bedwarsTimeout(nowMs: number): void {
+    if (this.matchTeams) {
+      // Équipes : celle qui a encore des survivants et le plus d'éliminations (puis de dégâts) l'emporte.
+      const alive = this.teamsAlive();
+      const teams = [...alive.keys()];
+      const sum = (t: number, of: number[]) => this.participants.filter((s) => this.team[s] === t).reduce<number>((a, s) => a + of[s]!, 0);
+      const top = this.leaders((t) => sum(t, this.scores), teams as PlayerSlot[]);
+      const byDamage = top.length === 1 ? top : this.leaders((t) => sum(t, this.damageDealt), top);
+      if (byDamage.length === 1) this.endMatch(alive.get(byDamage[0]!)![0]!, top.length === 1 ? 'timeout' : 'damage', nowMs);
+      else this.endMatch(-1, 'draw', nowMs);
+      return;
+    }
     const alive = this.bedwarsAlive;
     const top = this.leaders((s) => this.scores[s]!, alive);
     if (top.length === 1) {
@@ -908,6 +1031,7 @@ export class Room {
     this.frozenUntil = 0;
     this.matchWinner = winner;
     this.matchEndReason = reason;
+    this.matchWinnerTeam = this.matchTeams && winner !== -1 ? this.team[winner]! : null;
     this.arena.damageEnabled = false;
     this.arena.setFrozen(true);
     this.arena.zone = null;
@@ -927,11 +1051,14 @@ export class Room {
     this.frozenUntil = 0;
     this.matchWinner = null;
     this.matchEndReason = null;
+    this.matchWinnerTeam = null;
+    this.matchTeams = false;
     this.lastRoundWinner = null;
     this.lastRoundReason = null;
     this.respawnAt = perSlot(0);
     this.eliminated = perSlot(false);
     this.participants = [];
+    this.balanceTeams();
     this.arena.zone = null;
     this.arena.damageEnabled = false;
     this.arena.setFrozen(true);
@@ -1113,6 +1240,9 @@ export class Room {
       matchWinner: this.matchWinner,
       matchEndReason: this.matchEndReason,
       eliminated: SLOTS.filter((s) => this.eliminated[s]),
+      teams: this.inMatch || this.phase === 'matchEnd' ? this.matchTeams : this.teamsOn,
+      team: SLOTS.map((s) => (this.members[s] ? this.team[s]! : -1)),
+      matchWinnerTeam: this.matchWinnerTeam,
       serverTime: nowMs,
     };
   }

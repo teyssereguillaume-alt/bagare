@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { KNIFE_WEAPON } from '@shared/constants/knife';
 import { WEAPONS } from '@shared/constants/weapons';
+import { TEAMS } from '@shared/constants/bedwars';
 import { addOutline, starTexture, toon } from './Materials';
 import { buildHeldKnife, makeWeaponModel } from './Weapons';
 
@@ -26,6 +27,27 @@ export type AvatarMode = 'play' | 'idle' | 'victory' | 'defeat';
 /** Couleur principale de chaque emplacement (orange, bleu, vert, violet, rose). */
 export const PLAYER_COLORS: readonly number[] = [0xff7a2f, 0x2fb5ff, 0x3ccf6e, 0xa66bff, 0xff5fa2];
 const ACCENTS: readonly number[] = [0xffd23f, 0xef476f, 0xffd23f, 0x3ae0d0, 0xfff27a];
+
+/** Bedwars en équipes : équipe de chaque emplacement (null : chacun sa couleur). */
+let slotTeams: readonly number[] | null = null;
+
+/** Change la répartition en équipes ; renvoie vrai si les couleurs changent. */
+export function setSlotTeams(teams: readonly number[] | null): boolean {
+  const same = teams === null ? slotTeams === null : slotTeams !== null && teams.length === slotTeams.length && teams.every((t, i) => t === slotTeams![i]);
+  slotTeams = teams ? teams.slice() : null;
+  return !same;
+}
+
+/** Équipe d'un emplacement (-1 : pas d'équipes). */
+export function slotTeam(slot: number): number {
+  return slotTeams?.[slot] ?? -1;
+}
+
+/** Couleur d'un joueur : celle de son équipe en Bedwars par équipes, sinon celle de son emplacement. */
+export function slotColor(slot: number): number {
+  const t = slotTeam(slot);
+  return t >= 0 ? (TEAMS[t]?.color ?? 0xffffff) : (PLAYER_COLORS[slot] ?? 0xffffff);
+}
 
 function mesh(geo: THREE.BufferGeometry, color: number, outline: boolean, thick = 0.03): THREE.Mesh {
   const m = new THREE.Mesh(geo, toon(color));
@@ -58,8 +80,21 @@ export class CharacterAvatar {
   private wasAlive = true;
   private airT = 0;
 
+  /** Pièces à la couleur du joueur (torse, casque, bras) : recolorées en équipes. */
+  private readonly tinted: THREE.Mesh[] = [];
+
+  /** Couleur principale affichée (tests). */
+  get color(): number {
+    return (this.tinted[0]!.material as THREE.MeshToonMaterial).color.getHex();
+  }
+
+  /** Nouvelle couleur principale (équipe choisie dans le salon). */
+  setColor(color: number): void {
+    for (const m of this.tinted) m.material = toon(color);
+  }
+
   constructor(slot: number, outline = true) {
-    const color = PLAYER_COLORS[slot] ?? PLAYER_COLORS[0]!;
+    const color = slotColor(slot);
     const accent = ACCENTS[slot] ?? ACCENTS[0]!;
     const skin = 0xffe0bd;
 
@@ -70,6 +105,7 @@ export class CharacterAvatar {
     this.torso = new THREE.Group();
     this.body.add(this.torso);
     const trunk = mesh(new THREE.CapsuleGeometry(0.33, 0.35, 6, 14), color, outline);
+    this.tinted.push(trunk);
     trunk.position.y = 0.12;
     trunk.scale.set(1, 1, 0.85);
     const belly = mesh(new THREE.SphereGeometry(0.24, 14, 10), 0xffffff, false);
@@ -104,6 +140,7 @@ export class CharacterAvatar {
     mouth.rotation.set(0, 0, Math.PI);
     // Casque jouet
     const helmet = mesh(new THREE.SphereGeometry(0.35, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), color, outline);
+    this.tinted.push(helmet);
     helmet.position.y = 0.04;
     const brim = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.05, 20), accent, outline, 0.015);
     brim.position.y = 0.05;
@@ -124,6 +161,7 @@ export class CharacterAvatar {
     ] as const) {
       arm.position.set(sx * 0.42, 0.35, 0);
       const a = mesh(upper, color, outline, 0.02);
+      this.tinted.push(a);
       a.position.y = -0.2;
       const g = mesh(glove, 0xffffff, outline, 0.015);
       g.position.y = -0.42;

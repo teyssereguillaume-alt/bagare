@@ -3,6 +3,7 @@
  * statistiques et bouton REVANCHE.
  */
 import { getMode } from '@shared/constants/modes';
+import { TEAMS } from '@shared/constants/bedwars';
 import { SLOTS, type MatchEndReason, type RoomStateDTO, type RoundEndReason } from '@shared/types/protocol';
 import { h } from './dom';
 
@@ -29,6 +30,9 @@ const REASONS: Record<RoundEndReason, string> = {
   escaped: 'Introuvable pendant 3 minutes',
   exhausted: 'Le chercheur a épuisé sa vie en tirs ratés',
 };
+
+/** Bedwars en équipes : dernière équipe en jeu. */
+const TEAM_LAST: [string, string] = ['Dernière équipe encore en jeu', 'Ton équipe est éliminée : plus de lit ni de vie'];
 
 const MATCH_REASONS: Partial<Record<MatchEndReason, [string, string]>> = {
   timeout: ['Meilleur score à la fin du temps', 'Score inférieur à la fin du temps'],
@@ -117,10 +121,11 @@ export class Results {
   }
 
   showMatch(s: RoomStateDTO, stats: MatchStats): void {
-    const won = s.matchWinner === s.you;
+    const teamWin = s.matchWinnerTeam ?? null;
+    const won = teamWin !== null ? s.team[s.you] === teamWin : s.matchWinner === s.you;
     const draw = s.matchWinner === -1;
     const mode = getMode(s.mode);
-    const reason = s.matchEndReason ? MATCH_REASONS[s.matchEndReason] : undefined;
+    const reason = s.matchEndReason ? (s.teams && s.matchEndReason === 'lastStanding' ? TEAM_LAST : MATCH_REASONS[s.matchEndReason]) : undefined;
     const acc = stats.shots > 0 ? Math.round((stats.hits / stats.shots) * 100) : 0;
     const stat = (v: string | number, label: string) => h('div', { class: 'stat' }, h('b', {}, String(v)), h('span', {}, label));
     const quit = h('button', { class: 'btn ghost' }, 'QUITTER');
@@ -133,11 +138,13 @@ export class Results {
       this.actions.click();
       this.actions.changeMap();
     });
-    this.screen.className = `results ${won ? 'win' : draw ? 'draw' : 'lose'}`;
+    this.screen.className = `results ${won ? 'win' : draw ? 'draw' : 'lose'}${s.teams ? ' teams' : ''}`;
     this.screen.replaceChildren(
       h('div', { class: 'verdict' }, won ? 'VICTOIRE !' : draw ? 'MATCH NUL' : 'DÉFAITE…'),
-      h('div', { class: 'mode-tag' }, `${mode.name} • ${mode.scoreUnit}`),
-      this.slots(s).length <= 2 ? h('div', { class: 'final-score' }, this.scoreLine(s)) : this.ranking(s),
+      teamWin !== null ? h('div', { class: `team-verdict team${teamWin}` }, `L’ÉQUIPE ${TEAMS[teamWin]!.name.toUpperCase()} GAGNE`) : '',
+      h('div', { class: 'mode-tag' }, `${mode.name}${s.teams ? ' en équipes' : ''} • ${mode.scoreUnit}`),
+      s.teams ? h('div', { class: 'final-score' }, this.teamLine(s)) : '',
+      this.slots(s).length <= 2 && !s.teams ? h('div', { class: 'final-score' }, this.scoreLine(s)) : this.ranking(s),
       draw
         ? h('div', { class: 'tagline' }, mode.hunt ? 'Égalité au nombre maximal de tours' : mode.hideSeek ? 'Égalité après la dernière manche' : 'Égalité parfaite, même aux dégâts infligés')
         : mode.hideSeek && s.matchEndReason === 'timeout'
@@ -161,7 +168,13 @@ export class Results {
     this.updateRematch(s);
   }
 
-  /** Classement final (3 joueurs et plus). */
+  /** Équipes : total des éliminations de chaque camp (« Rouge 5 – 3 Bleu »). */
+  private teamLine(s: RoomStateDTO): string {
+    const total = (t: number) => this.slots(s).filter((i) => s.team[i] === t).reduce((a, i) => a + (s.scores[i] ?? 0), 0);
+    return `${TEAMS[0].name}  ${total(0)} – ${total(1)}  ${TEAMS[1].name}`;
+  }
+
+  /** Classement final (3 joueurs et plus, ou équipes). */
   private ranking(s: RoomStateDTO): HTMLElement {
     const slots = this.slots(s).sort((a, b) => (s.scores[b] ?? 0) - (s.scores[a] ?? 0));
     let rank = 0;
@@ -173,12 +186,19 @@ export class Results {
       const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}.`;
       return h(
         'li',
-        { class: `rank-row p${i}${i === s.you ? ' me' : ''}${i === s.matchWinner ? ' winner' : ''}` },
+        {
+          class: `rank-row p${i}${i === s.you ? ' me' : ''}${(s.matchWinnerTeam ?? null) !== null ? (s.team[i] === s.matchWinnerTeam ? ' winner' : '') : i === s.matchWinner ? ' winner' : ''}${s.teams && (s.team[i] ?? -1) >= 0 ? ` team${s.team[i]}` : ''}`,
+        },
         h('span', { class: 'rk' }, medal),
         h('span', { class: 'rn' }, this.names[i] + (i === s.you ? ' (toi)' : '')),
         h('span', { class: 'rs' }, String(v)),
       );
     });
+    if (s.teams) {
+      // Équipes : deux colonnes (Rouge, Bleu), chacune dans l'ordre du classement.
+      const col = (t: number) => h('ol', { class: `ranking team${t}` }, ...rows.filter((_, k) => s.team[slots[k]!] === t));
+      return h('div', { class: 'team-ranking' }, col(0), col(1));
+    }
     return h('ol', { class: 'ranking' }, ...rows);
   }
 

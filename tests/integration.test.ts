@@ -373,6 +373,53 @@ describe('choix de la classe', () => {
   }, 30_000);
 });
 
+describe('Bedwars en équipes (réseau)', () => {
+  it('format et équipe choisis par messages, valeurs invalides ignorées, refus hors du salon', async () => {
+    const a = await bot();
+    const b = await bot();
+    const created = await a.create('Rouge');
+    if (!created.ok) throw new Error('création');
+    const code = created.state.code;
+    await b.join(code, 'Bleu');
+    a.socket.emit('room:mode', { mode: 'bedwars' });
+    await waitFor(() => a.state?.mode === 'bedwars', 2000, 'mode');
+    expect(a.state?.teams).toBe(false);
+    b.socket.emit('room:teams', { on: true });
+    await waitFor(() => a.state?.teams === true, 2000, 'format');
+    expect(a.state?.team.slice(0, 2)).toEqual([0, 1]);
+    // Charges utiles invalides : rien ne change.
+    a.socket.emit('room:teams', { on: 'oui' } as never);
+    a.socket.emit('room:teams', null as never);
+    a.socket.emit('room:team', { team: 'bleu' } as never);
+    a.socket.emit('room:team', { team: 1.5 } as never);
+    a.socket.emit('room:team', { team: 7 } as never);
+    await sleep(150);
+    expect(b.state?.teams).toBe(true);
+    expect(b.state?.team.slice(0, 2)).toEqual([0, 1]);
+    // Changement valide (1 contre 1 -> 0 contre 2 : écart de deux permis, corrigé au lancement).
+    a.socket.emit('room:team', { team: 1 });
+    await waitFor(() => b.state?.team[0] === 1, 2000, 'équipe');
+    // Laisse se recharger la limite anti-flood des messages de salon.
+    await sleep(2200);
+    a.setReady(true);
+    b.setReady(true);
+    await waitFor(() => a.state?.phase === 'countdown', 3000, 'compte à rebours');
+    // Rééquilibré au lancement : un de chaque côté.
+    expect([...(a.state?.team.slice(0, 2) ?? [])].sort()).toEqual([0, 1]);
+    const arena = roomOf(code).debugArena;
+    expect(arena.teams.slice(0, 2)).toEqual(a.state!.team.slice(0, 2));
+    // Plus de changement pendant le match.
+    const before = a.state!.team.slice(0, 2);
+    a.socket.emit('room:team', { team: before[1]! });
+    a.socket.emit('room:teams', { on: false });
+    await sleep(150);
+    expect(a.state?.team.slice(0, 2)).toEqual(before);
+    expect(a.state?.teams).toBe(true);
+    a.close();
+    b.close();
+  }, 30_000);
+});
+
 describe("choix de l'arène", () => {
   it('change la carte dans le salon, refuse les cartes inconnues et pendant un match', async () => {
     const a = await bot();

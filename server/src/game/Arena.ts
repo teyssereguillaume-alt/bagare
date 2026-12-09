@@ -3,7 +3,7 @@
  * projectiles, grenades, atouts de classe, trousses de soin, dégâts.
  * Ne gère pas les manches (voir rooms/Room.ts).
  */
-import { BEDWARS, BEDWARS_START_WEAPONS, ECONOMY, VOID_WEAPON, baseLayout, shopItem } from '@shared/constants/bedwars';
+import { BEDWARS, BEDWARS_START_WEAPONS, ECONOMY, TEAM_COUNT, VOID_WEAPON, baseLayout, shopItem } from '@shared/constants/bedwars';
 import { ARMOR_DAMAGE_FACTOR, RADAR_STEP_DISTANCE, classIndex, getClass } from '@shared/constants/classes';
 import {
   CENTER_TO_FEET,
@@ -238,6 +238,11 @@ export class Arena {
   /** Bedwars : base de chaque emplacement (-1 : aucune) et lit encore debout. */
   bases: number[] = SLOTS.map(() => -1);
   beds: boolean[] = SLOTS.map(() => false);
+  /**
+   * Bedwars en équipes : équipe de chaque emplacement (-1 : chacun pour soi).
+   * Les coéquipiers partagent base, lit, forge et marchand, et ne se blessent pas.
+   */
+  teams: number[] = SLOTS.map(() => -1);
   /** Bedwars : pièces en attente dans la forge de chaque base, et temps accumulé vers la prochaine. */
   forges: number[] = [];
   private forgeT: number[] = [];
@@ -342,13 +347,36 @@ export class Arena {
     }
     if (!this.mode.bedwars || all.length === 0) return;
     const live = this.inGame;
-    const layout = baseLayout(Math.min(live.length, all.length));
     const turn = Math.min(all.length - 1, Math.floor(this.spawnRandom() * all.length));
+    if (this.teamMode) {
+      // Équipes : une base par équipe, face à face ; chaque coéquipier y a « son » lit (le même).
+      const layout = baseLayout(Math.min(TEAM_COUNT, all.length));
+      for (const p of live) {
+        const t = this.teams[p.slot]!;
+        if (t < 0 || t >= layout.length) continue;
+        this.bases[p.slot] = (layout[t]! + turn) % all.length;
+        this.beds[p.slot] = true;
+      }
+      return;
+    }
+    const layout = baseLayout(Math.min(live.length, all.length));
     live.forEach((p, i) => {
       if (i >= layout.length) return;
       this.bases[p.slot] = (layout[i]! + turn) % all.length;
       this.beds[p.slot] = true;
     });
+  }
+
+  /** Partie en équipes (Bedwars) : au moins un joueur actif a une équipe. */
+  get teamMode(): boolean {
+    return this.mode.bedwars && this.inGame.some((p) => this.teams[p.slot]! >= 0);
+  }
+
+  /** Coéquipiers actifs d'un joueur (lui compris), dans l'ordre des emplacements. */
+  private teamOf(slot: PlayerSlot): ServerPlayer[] {
+    const b = this.bases[slot]!;
+    if (b < 0) return [this.players[slot]!];
+    return this.inGame.filter((p) => this.bases[p.slot] === b);
   }
 
   /** Lit d'un joueur (boîte au sol), null s'il n'a pas de base. */
@@ -364,7 +392,13 @@ export class Arena {
   private baseSpawn(slot: PlayerSlot): { pos: Vec3; yaw: number } | null {
     const b = this.bases[slot]!;
     const def = b >= 0 ? this.map.bases?.[b] : undefined;
-    return def ? { pos: [...def.spawn.pos], yaw: def.spawn.yaw } : null;
+    if (!def) return null;
+    // Coéquipiers côte à côte (décalés sur la largeur de l'île), jamais l'un dans l'autre.
+    const k = Math.max(0, this.teamOf(slot).findIndex((p) => p.slot === slot));
+    const t = [0, 1.4, -1.4, 2.8, -2.8][k % 5]!;
+    const yaw = def.spawn.yaw;
+    const pos: Vec3 = [def.spawn.pos[0] + t * Math.cos(yaw), def.spawn.pos[1], def.spawn.pos[2] - t * Math.sin(yaw)];
+    return { pos, yaw };
   }
 
   /**
@@ -377,7 +411,7 @@ export class Arena {
     let best = -1;
     let bestD = Infinity;
     for (const o of this.inGame) {
-      if (o.slot === p.slot || !this.beds[o.slot]) continue;
+      if (!this.isEnemy(p.slot, o.slot) || !this.beds[o.slot]) continue;
       const box = this.bedBox(o.slot);
       if (!box) continue;
       const d = pointBoxDistance(eye, box);
@@ -398,7 +432,7 @@ export class Arena {
   private updateBeds(dt: number): void {
     if (!this.mode.bedwars) return;
     for (const p of this.inGame) {
-      const fresh = this.now - p.lastInputAt <= 250;
+      const fresh = this.now - p.lastInputAt <= BEDWARS.holdGrace * 1000;
       const holding = this.damageEnabled && this.canAct(p) && fresh && (p.prevKeys & KEY.use) !== 0;
       const target = holding ? this.bedInReach(p) : -1;
       if (target < 0) {
@@ -419,12 +453,17 @@ export class Arena {
     }
   }
 
-  /** Détruit le lit d'un joueur (`by` null : fin du temps, ou départ). */
+  /**
+   * Détruit le lit d'un joueur (`by` null : fin du temps, ou départ). En
+   * équipes, c'est le lit de toute l'équipe : un seul événement.
+   */
   destroyBed(owner: PlayerSlot, by: PlayerSlot | null): void {
     if (!this.beds[owner]) return;
-    this.beds[owner] = false;
+    const mates = this.teamOf(owner).map((p) => p.slot);
+    if (!mates.includes(owner)) mates.push(owner);
+    for (const s of mates) this.beds[s] = false;
     if (by !== null) this.players[by]!.coins += ECONOMY.bed;
-    for (const p of this.inGame) if (p.breakTarget === owner) {
+    for (const p of this.inGame) if (p.breakTarget >= 0 && mates.includes(p.breakTarget as PlayerSlot)) {
       p.breakTarget = -1;
       p.breakT = 0;
     }
@@ -468,9 +507,10 @@ export class Arena {
     const defs = this.map.bases;
     if (!this.mode.bedwars || !defs || !this.damageEnabled) return;
     const every = (sec: number) => sec * this.timeScale;
-    for (const p of this.inGame) {
-      const b = this.bases[p.slot]!;
-      if (b < 0 || p.out) continue;
+    // Une forge par base encore occupée (les coéquipiers la partagent : elle ne produit pas plus vite).
+    const occupied = new Set<number>();
+    for (const p of this.inGame) if (this.bases[p.slot]! >= 0 && !p.out) occupied.add(this.bases[p.slot]!);
+    for (const b of occupied) {
       if (this.forges[b]! >= ECONOMY.forgeMax) {
         this.forgeT[b] = 0;
         continue;
@@ -581,9 +621,11 @@ export class Arena {
   }
 
   // ------------------------------------------------------------------ Blocs (Bedwars)
-  /** Deux joueurs sont-ils adversaires ? (Les équipes viendront s'ajouter ici.) */
+  /** Deux joueurs sont-ils adversaires ? (Bedwars en équipes : pas entre coéquipiers.) */
   isEnemy(a: PlayerSlot, b: PlayerSlot): boolean {
-    return a !== b;
+    if (a === b) return false;
+    const ta = this.teams[a]!;
+    return !(this.mode.bedwars && ta >= 0 && ta === this.teams[b]);
   }
 
   private logBlock(key: number, state: number): void {
@@ -1455,7 +1497,8 @@ export class Arena {
           ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime))
           : nowMs;
       for (const t of this.inGame) {
-        if (t.slot === p.slot || !t.sim.alive) continue;
+        // Les coéquipiers ne sont pas des cibles : les balles les traversent.
+        if (!this.isEnemy(p.slot, t.slot) || !t.sim.alive) continue;
         const tpos = (rt < latest ? this.history.sample(t.slot, rt) : null) ?? this.pos(t.slot);
         if (this.hideSeek) {
           // Le joueur caché n'a pas de silhouette : seule la hitbox de son déguisement compte.
@@ -1518,7 +1561,7 @@ export class Arena {
           ? Math.max(nowMs - LAG_COMP_MAX_MS, Math.min(nowMs, renderTime))
           : nowMs;
       for (const t of this.inGame) {
-        if (t.slot === p.slot || !t.sim.alive) continue;
+        if (!this.isEnemy(p.slot, t.slot) || !t.sim.alive) continue;
         const pos = (rt < latest ? this.history.sample(t.slot, rt) : null) ?? this.pos(t.slot);
         const yaw = rt < latest ? (this.history.sampleYaw(t.slot, rt) ?? t.sim.yaw) : t.sim.yaw;
         targets.push({ slot: t.slot, pos, yaw });
@@ -1542,6 +1585,8 @@ export class Arena {
   private applyDamage(info: DamageInfo): void {
     const victim = this.players[info.victim]!;
     if (!this.damageEnabled || !victim.sim.alive || victim.hp <= 0) return;
+    // Pas de tir allié (filet de sécurité : les cibles excluent déjà les coéquipiers).
+    if (info.attacker !== null && info.attacker !== info.victim && !this.isEnemy(info.attacker, info.victim)) return;
     const armored = victim.cls === 'action' && victim.abilityT > 0;
     let raw: number;
     if (armored) {
@@ -1593,6 +1638,7 @@ export class Arena {
         for (const pl of this.inGame) {
           if (!pl.sim.alive) continue;
           if (pl.slot === pr.owner && pr.age < 0.25) continue;
+          if (pl.slot !== pr.owner && !this.isEnemy(pr.owner, pl.slot)) continue;
           const ph = rayPlayer(pr.pos, dir, len, this.pos(pl.slot), cfg.radius);
           if (ph && ph.dist < hitDist) {
             hitDist = ph.dist;
@@ -1850,6 +1896,8 @@ export class Arena {
     const shooterEye = eyePosition(this.players[owner]!.sim);
     for (const pl of this.inGame) {
       if (!pl.sim.alive) continue;
+      // Équipes : ni dégâts ni souffle pour les coéquipiers du tireur.
+      if (pl.slot !== owner && !this.isEnemy(owner, pl.slot)) continue;
       const ppos = this.pos(pl.slot);
       const e = explosionDamage(this.physics, center, ppos, cfg.splashRadius, cfg.splashDamage);
       let dmg = e.damage;

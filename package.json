@@ -28,6 +28,7 @@
     "test:explosive": "tsx --tsconfig tests/tsconfig.json scripts/e2e-explosive.ts",
     "test:knife": "tsx --tsconfig tests/tsconfig.json scripts/e2e-knife.ts",
     "test:bedwars": "tsx --tsconfig tests/tsconfig.json scripts/e2e-bedwars.ts",
+    "test:teams": "tsx --tsconfig tests/tsconfig.json scripts/e2e-teams.ts",
     "zip": "node scripts/make-zip.mjs"
   },
   "dependencies": {

@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { ECONOMY } from '@shared/constants/bedwars';
 import type { MapDef } from '@shared/maps/types';
 import type { BedwarsSnap } from '@shared/types/protocol';
-import { PLAYER_COLORS } from './Characters';
+import { slotColor } from './Characters';
 import { addOutline, stripeTexture, textTexture, toon, woodTexture } from './Materials';
 
 const GOLD = 0xffc83d;
@@ -61,9 +61,10 @@ export class MerchantsView {
       const owner = owners.get(i) ?? -1;
       if (owner !== site.owner) {
         site.owner = owner;
-        site.awning.color.setHex(owner >= 0 ? (PLAYER_COLORS[owner] ?? NEUTRAL) : NEUTRAL);
         site.keeper.visible = owner >= 0;
       }
+      // Couleur du propriétaire (ou de son équipe) : recalculée à chaque fois, elle peut changer d'un match à l'autre.
+      site.awning.color.setHex(owner >= 0 ? slotColor(owner) : NEUTRAL);
       const stock = bw?.f[i] ?? 0;
       if (stock !== site.stock) {
         site.stock = stock;

@@ -5,7 +5,7 @@
  */
 
 export const GAME_NAME = 'DUEL ZONE';
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 // ---- Réseau / simulation -------------------------------------------------
 /** Fréquence d'envoi des instantanés réseau (ticks / seconde). */

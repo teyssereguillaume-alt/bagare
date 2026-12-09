@@ -9,7 +9,7 @@ import { GRENADE } from '@shared/constants/game';
 import { keyLabel } from './keys';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
 import { LOBBY_MAPS, MAPS } from '@shared/maps';
-import { BEDWARS, ECONOMY } from '@shared/constants/bedwars';
+import { BEDWARS, ECONOMY, TEAMS } from '@shared/constants/bedwars';
 import { BLOCK } from '@shared/sim/blocks';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
 import { SLOTS } from '@shared/types/protocol';
@@ -20,6 +20,10 @@ export interface LobbyActions {
   selectMap(mapId: string): void;
   selectClass(cls: ClassId): void;
   selectMode(mode: ModeId): void;
+  /** Bedwars : format Solo (false) ou Équipes (true). */
+  selectTeams(on: boolean): void;
+  /** Bedwars en équipes : rejoindre une équipe. */
+  selectTeam(team: number): void;
   leave(): void;
   copied(ok: boolean): void;
   click(): void;
@@ -37,6 +41,9 @@ export class Lobby {
   private readonly modeCards = new Map<ModeId, HTMLButtonElement>();
   private readonly gearNote: HTMLParagraphElement;
   private readonly classPicker: HTMLDivElement;
+  /** Bedwars : choix du format (Solo / Équipes), visible seulement dans ce mode. */
+  private readonly formatBox: HTMLDivElement;
+  private readonly formatBtns: HTMLButtonElement[] = [];
   private state: RoomStateDTO | null = null;
 
   constructor(private readonly actions: LobbyActions) {
@@ -48,7 +55,7 @@ export class Lobby {
       const me = this.state?.players[this.state.you];
       this.actions.ready(!me?.ready);
     });
-    this.hint = h('p', { class: 'muted' });
+    this.hint = h('p', { class: 'muted lobby-hint' });
     const maps = h('div', { class: 'map-picker', role: 'radiogroup', 'aria-label': 'Arène' });
     for (const m of LOBBY_MAPS) {
       const card = h(
@@ -84,6 +91,27 @@ export class Lobby {
       this.modeCards.set(m.id, card);
       modes.append(card);
     }
+    const formats = h('div', { class: 'format-picker', role: 'radiogroup', 'aria-label': 'Format' });
+    for (const [on, icon, name, desc] of [
+      [false, '👤', 'SOLO', 'Chacun pour soi : une île et un lit par joueur'],
+      [true, '👥', 'ÉQUIPES', 'Rouge contre Bleu : île, lit, forge et marchand partagés'],
+    ] as const) {
+      const b = h(
+        'button',
+        { class: `format-card${on ? ' teams' : ' solo'}`, role: 'radio', 'aria-checked': 'false', 'data-format': on ? 'teams' : 'solo' },
+        h('span', { class: 'format-icon' }, icon),
+        h('span', { class: 'format-name' }, name),
+        h('span', { class: 'format-desc' }, desc),
+      ) as HTMLButtonElement;
+      b.addEventListener('click', () => {
+        if (!this.state || this.state.teams === on) return;
+        this.actions.click();
+        this.actions.selectTeams(on);
+      });
+      this.formatBtns.push(b);
+      formats.append(b);
+    }
+    this.formatBox = h('div', { class: 'format-box hidden' }, h('h3', { class: 'map-title' }, 'FORMAT'), formats);
     const classes = h('div', { class: 'class-picker', role: 'radiogroup', 'aria-label': 'Classe' });
     this.classPicker = classes;
     this.gearNote = h('p', { class: 'muted small' });
@@ -135,6 +163,7 @@ export class Lobby {
         this.players,
         h('h3', { class: 'map-title' }, 'MODE DE JEU'),
         modes,
+        this.formatBox,
         h('h3', { class: 'map-title' }, 'TA CLASSE'),
         classes,
         this.gearNote,
@@ -200,12 +229,14 @@ export class Lobby {
   update(s: RoomStateDTO): void {
     this.state = s;
     this.codeEl.textContent = s.code;
+    const teams = getMode(s.mode).bedwars && s.teams;
     const card = (p: LobbyPlayer | null, slot: number) => {
       if (!p) return h('div', { class: `pcard empty p${slot}` }, 'En attente d’un adversaire…', h('span', { class: 'dot wait' }));
       const you = slot === s.you ? ' (toi)' : '';
+      const team = teams ? (s.team[slot] ?? -1) : -1;
       return h(
         'div',
-        { class: `pcard p${slot}${slot === s.you ? ' me' : ''}`, 'data-slot': String(slot) },
+        { class: `pcard p${slot}${slot === s.you ? ' me' : ''}${team >= 0 ? ` team${team}` : ''}`, 'data-slot': String(slot), ...(team >= 0 ? { 'data-team': String(team) } : {}) },
         h('div', { class: 'avatar' }),
         h('div', { class: 'pname' }, p.name + you),
         classBadge(p.cls),
@@ -273,8 +304,17 @@ export class Lobby {
             ? `Bedwars : il faut une arme pour commencer ; tu joueras ${getClass(effectiveClass(mode, id)).name}`
           : `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}`;
     }
+    this.formatBox.classList.toggle('hidden', !mode.bedwars);
+    this.formatBtns.forEach((b, i) => {
+      const on = (i === 1) === s.teams;
+      b.classList.toggle('selected', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
     if (mode.bedwars) {
-      this.gearNote.textContent = `Bedwars, dans l’Archipel (arène imposée) : chacun a son île et son lit. Tant que ton lit est debout, tu réapparais ${BEDWARS.respawn} s après chaque mort ; sinon, la mort est définitive. Pour détruire un lit adverse, approche-toi et maintiens ${keyLabel.use()} pendant ${BEDWARS.breakTime} s (un dégât reçu interrompt). Gare au vide : une chute compte pour le dernier joueur qui t’a touché. À ${Math.round(BEDWARS.bedsGoneAt / 60)} min, tous les lits tombent ; le dernier en jeu gagne. Pièces 🪙 : la forge de ton île (une toutes les ${ECONOMY.forgeEvery} s, pillable), le pied du rocher central (une par seconde), les éliminations et les lits. Tu commences au pistolet : achète armes, armure, grenades, soin et munitions chez le marchand de ton île (${keyLabel.shop()} à côté de lui) ; tes achats sont perdus à ta mort, tes pièces restent. Pas de pont : construis-les ! ${keyLabel.build()} passe en construction (${keyLabel.place()} pose un bloc là où se montre le cube fantôme, ${keyLabel.blockType()} choisit laine ou pierre) ; tu as ${BLOCK.startWool} laines à chaque vie, d’autres blocs s’achètent. Les balles et les explosions cassent les blocs (la pierre tient bien plus longtemps) ; pas de bloc tout près d’un lit adverse.${myCls === 'trapper' ? ` Le piégeur n’y est pas permis : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.` : ''}`;
+      const intro = teams
+        ? `Bedwars en équipes, dans l’Archipel (arène imposée) : ${TEAMS[0].name} contre ${TEAMS[1].name}. Chaque équipe partage une île, un lit, une forge et un marchand ; pas de tir allié, et on ne peut pas casser le lit de son équipe. La dernière équipe en jeu gagne.`
+        : 'Bedwars, dans l’Archipel (arène imposée) : chacun a son île et son lit.';
+      this.gearNote.textContent = `${intro} Tant que ton lit est debout, tu réapparais ${BEDWARS.respawn} s après chaque mort ; sinon, la mort est définitive. Pour détruire un lit adverse, approche-toi et maintiens ${keyLabel.use()} pendant ${BEDWARS.breakTime} s (un dégât reçu interrompt). Gare au vide : une chute compte pour le dernier joueur qui t’a touché. À ${Math.round(BEDWARS.bedsGoneAt / 60)} min, tous les lits tombent ; le dernier en jeu gagne. Pièces 🪙 : la forge de ton île (une toutes les ${ECONOMY.forgeEvery} s, pillable), le pied du rocher central (une par seconde), les éliminations et les lits. Tu commences au pistolet : achète armes, armure, grenades, soin et munitions chez le marchand de ton île (${keyLabel.shop()} à côté de lui) ; tes achats sont perdus à ta mort, tes pièces restent. Pas de pont : construis-les ! ${keyLabel.build()} passe en construction (${keyLabel.place()} pose un bloc là où se montre le cube fantôme, ${keyLabel.blockType()} choisit laine ou pierre) ; tu as ${BLOCK.startWool} laines à chaque vie, d’autres blocs s’achètent. Les balles et les explosions cassent les blocs (la pierre tient bien plus longtemps) ; pas de bloc tout près d’un lit adverse.${myCls === 'trapper' ? ` Le piégeur n’y est pas permis : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.` : ''}`;
     } else if (mode.knife) {
       this.gearNote.textContent = `Corps à corps : couteau seulement, dans le pénitencier (arène imposée). ${keyLabel.fire()} : coup de couteau (portée ${fr(KNIFE.range)} m, ${fr(KNIFE.cooldown)} s entre deux coups) ; ${Math.ceil(100 / KNIFE.damage)} coups éliminent, un seul dans le dos. Pas de grenade ; les trousses de soin restent. Atouts de classe permis, sauf le piégeur (il n’a pas de couteau) : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.`;
     } else if (mode.explosive) {
@@ -284,13 +324,36 @@ export class Lobby {
     } else if (myCls === 'trapper' && classAllowed(mode, 'trapper')) {
       this.gearNote.textContent = `Piégeur : pas d’arme ni de grenade. ${keyLabel.mine()} pose une mine (au sol ou sur un mur, 3 m devant toi au plus), 5 à la fois. Elles s’arment en ${fr(MINE.armTime)} s, se déclenchent à ${fr(MINE.triggerRadius)} m (toi compris : elles te blessent aussi) et blessent jusqu’à ${fr(MINE.splashRadius)} m. Des trousses de soin apparaissent à des endroits aléatoires.`;
     }
+    // Équipes : deux colonnes (Rouge, Bleu), chacune avec son bouton « rejoindre ».
     // Deux joueurs : face-à-face avec « VS » ; au-delà : grille de toutes les places.
-    if (count <= 2) {
+    if (teams) {
+      this.players.classList.remove('multi');
+      const myTeam = s.team[s.you] ?? -1;
+      const col = (t: number) => {
+        const list = members.filter((i) => s.team[i] === t);
+        const join = h('button', { class: `btn small team-join team${t}`, 'data-team': String(t) }, `REJOINDRE ${TEAMS[t]!.name.toUpperCase()}`) as HTMLButtonElement;
+        join.addEventListener('click', () => {
+          this.actions.click();
+          this.actions.selectTeam(t);
+        });
+        return h(
+          'div',
+          { class: `team-col team${t}`, 'data-team': String(t) },
+          h('div', { class: 'team-head' }, `ÉQUIPE ${TEAMS[t]!.name.toUpperCase()} (${list.length})`),
+          ...list.map((i) => card(s.players[i]!, i)),
+          myTeam === t ? null : join,
+        );
+      };
+      this.players.classList.add('teams');
+      this.players.replaceChildren(col(0), h('div', { class: 'vs' }, 'VS'), col(1));
+    } else if (count <= 2) {
+      this.players.classList.remove('teams');
       const a = members[0] ?? s.you;
       const b = members[1] ?? SLOTS.find((i) => i !== a)!;
       this.players.classList.remove('multi');
       this.players.replaceChildren(card(s.players[a] ?? null, a), h('div', { class: 'vs' }, 'VS'), card(s.players[b] ?? null, b));
     } else {
+      this.players.classList.remove('teams');
       this.players.classList.add('multi');
       this.players.replaceChildren(...members.map((i) => card(s.players[i]!, i)));
     }
@@ -301,8 +364,11 @@ export class Lobby {
     this.readyBtn.textContent = me?.ready ? 'ANNULER' : 'PRÊT !';
     this.readyBtn.className = `btn big ${me?.ready ? 'ghost' : 'green'}`;
     const room = count < max ? ` (${count}/${max} joueurs : partage le code pour inviter d’autres joueurs)` : ` (${count}/${max} joueurs)`;
-    this.hint.textContent =
-      others.length === 0
+    const sizes = [0, 1].map((t) => members.filter((i) => s.team[i] === t).length);
+    const unbalanced = teams && Math.abs(sizes[0]! - sizes[1]!) > 1;
+    this.hint.textContent = unbalanced
+      ? `Équipes déséquilibrées (${sizes[0]} contre ${sizes[1]}) : un joueur doit changer de camp, sinon les derniers arrivés seront déplacés au lancement.`
+      : others.length === 0
         ? `La partie commencera quand tout le monde sera prêt (2 à ${max} joueurs).`
         : !me?.ready
           ? `Clique sur PRÊT quand tu veux commencer !${room}`

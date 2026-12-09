@@ -119,6 +119,16 @@ export class SocketClient {
     this.socket.emit('room:mode', { mode });
   }
 
+  /** Bedwars : format Solo ou Équipes. */
+  setTeams(on: boolean): void {
+    this.socket.emit('room:teams', { on });
+  }
+
+  /** Bedwars en équipes : rejoindre l'équipe Rouge (0) ou Bleu (1). */
+  setTeam(team: number): void {
+    this.socket.emit('room:team', { team });
+  }
+
   /** Après un match : retour au salon pour changer d'arène. */
   backToLobby(): void {
     this.socket.emit('room:lobby');

@@ -1,5 +1,6 @@
 /**
- * Bedwars : lits des joueurs, dessinés à leur base (couleur du propriétaire).
+ * Bedwars : lits des joueurs, dessinés à leur base (couleur du propriétaire,
+ * ou de son équipe ; un seul lit par base en équipes).
  * L'état (base de chacun, lit debout ou détruit) vient du serveur à chaque
  * instantané ; un lit détruit disparaît dans un nuage de plumes.
  */
@@ -7,7 +8,7 @@ import * as THREE from 'three';
 import { BEDWARS } from '@shared/constants/bedwars';
 import type { MapDef } from '@shared/maps/types';
 import type { BedwarsSnap } from '@shared/types/protocol';
-import { PLAYER_COLORS } from './Characters';
+import { slotColor } from './Characters';
 import { addOutline, toon, woodTexture } from './Materials';
 
 interface BedView {
@@ -40,9 +41,12 @@ export class BedsView {
       this.clear();
       return;
     }
+    // En équipes, les coéquipiers partagent un lit : un seul est dessiné par base (le premier emplacement).
+    const shown = new Set<number>();
     for (let slot = 0; slot < bw.b.length; slot++) {
       const base = bw.b[slot]!;
-      const alive = bw.a[slot] === 1 && base >= 0 && base < bases.length;
+      const alive = bw.a[slot] === 1 && base >= 0 && base < bases.length && !shown.has(base);
+      if (alive) shown.add(base);
       const idx = this.beds.findIndex((b) => b.owner === slot);
       const cur = idx >= 0 ? this.beds[idx]! : null;
       if (alive && (!cur || cur.base !== base)) {
@@ -65,6 +69,11 @@ export class BedsView {
     return this.beds.length;
   }
 
+  /** Couleur de chaque lit affiché (couverture), pour les tests. */
+  get colors(): number[] {
+    return this.beds.map((b) => (b.blanket.material as THREE.MeshToonMaterial).color.getHex());
+  }
+
   update(dt: number): void {
     this.time += dt;
     for (const b of this.beds) {
@@ -78,7 +87,7 @@ export class BedsView {
 
   private build(owner: number, base: number): BedView {
     const def = this.map.bases![base]!;
-    const color = PLAYER_COLORS[owner] ?? 0xffffff;
+    const color = slotColor(owner);
     const [w, h, l] = BEDWARS.bedSize;
     const g = new THREE.Group();
     g.name = `bed-${owner}`;
@@ -125,7 +134,7 @@ export class BedsView {
   private remove(idx: number, broken: boolean): void {
     const b = this.beds[idx]!;
     this.beds.splice(idx, 1);
-    if (broken) this.onBroken(b.group.position.clone().add(new THREE.Vector3(0, 0.5, 0)), PLAYER_COLORS[b.owner] ?? 0xffffff);
+    if (broken) this.onBroken(b.group.position.clone().add(new THREE.Vector3(0, 0.5, 0)), slotColor(b.owner));
     this.group.remove(b.group);
     b.group.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();

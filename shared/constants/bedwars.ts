@@ -3,11 +3,24 @@
  * Tant que son lit est debout, il réapparaît après chaque mort ; une fois le
  * lit détruit, sa prochaine mort est définitive. Le dernier en jeu gagne.
  */
+/** Bedwars en équipes : nom et couleur de chaque équipe. */
+export const TEAMS = [
+  { name: 'Rouge', color: 0xff4d4d, css: '#ff4d4d' },
+  { name: 'Bleu', color: 0x2f8bff, css: '#2f8bff' },
+] as const;
+export const TEAM_COUNT = TEAMS.length;
+
 export const BEDWARS = {
   /** Délai de réapparition tant que le lit est debout (s). */
   respawn: 5,
   /** Durée pendant laquelle il faut maintenir la touche sur un lit adverse pour le détruire (s). */
   breakTime: 2,
+  /**
+   * Touche F « maintenue » tant que les entrées du joueur arrivent avec moins
+   * de … secondes d'écart (téléphone lent, réseau irrégulier : pas de remise à
+   * zéro intempestive ; un joueur qui ne répond plus arrête la destruction).
+   */
+  holdGrace: 0.5,
   /** Distance maximale des yeux au lit pour le détruire (m). */
   breakRange: 2.5,
   /** Les lits encore debout sont détruits au bout de … secondes de combat. */

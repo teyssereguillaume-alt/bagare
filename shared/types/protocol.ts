@@ -103,6 +103,12 @@ export interface RoomStateDTO {
   matchEndReason: MatchEndReason | null;
   /** Bedwars : joueurs éliminés pour de bon (lit détruit puis mort). */
   eliminated: PlayerSlot[];
+  /** Bedwars en équipes (Rouge contre Bleu) : vrai si le format « Équipes » est choisi. */
+  teams: boolean;
+  /** Équipe de chaque emplacement (0 : Rouge, 1 : Bleu ; -1 : aucune). */
+  team: number[];
+  /** Équipe gagnante du match (format Équipes), null sinon. */
+  matchWinnerTeam: number | null;
   serverTime: number;
 }
 
@@ -466,6 +472,10 @@ export interface ClientToServerEvents {
   /** Choix de sa classe (dans le salon). */
   'room:class': (payload: { cls: ClassId }) => void;
   'room:mode': (payload: { mode: ModeId }) => void;
+  /** Bedwars : format Solo (false) ou Équipes (true), dans le salon. */
+  'room:teams': (payload: { on: boolean }) => void;
+  /** Bedwars en équipes : changer d'équipe (0 : Rouge, 1 : Bleu), dans le salon. */
+  'room:team': (payload: { team: number }) => void;
   'room:rematch': () => void;
   /** Après un match : retour au salon de tous les joueurs (pour changer d'arène). */
   'room:lobby': () => void;

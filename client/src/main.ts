@@ -129,6 +129,8 @@ async function boot(): Promise<void> {
     ready: (r) => socket.setReady(r),
     selectMap: (id) => socket.setMap(id),
     selectMode: (mode) => socket.setMode(mode),
+    selectTeams: (on) => socket.setTeams(on),
+    selectTeam: (team) => socket.setTeam(team),
     selectClass: (cls) => {
       saveClass(cls);
       socket.setClass(cls);

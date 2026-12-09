@@ -7,6 +7,8 @@
  * armure, achats perdus à la mort.
  * Étape 3 : blocs (pose sur la grille, ponts, casse par les armes et les
  * explosions, envoi des modifications aux clients).
+ * Étape 4 : équipes (Rouge contre Bleu, équilibrées ; base, lit, forge et
+ * marchand partagés ; pas de tir allié ; dernière équipe en jeu).
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BEDWARS, ECONOMY, SHOP_ITEMS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
@@ -34,8 +36,11 @@ const STEP_MS = 1000 / 60;
 const TIME_SCALE = 0.05;
 const NAMES = ['Alice', 'Bob', 'Chloé', 'Dan', 'Eve'];
 
-/** Salle de test : `n` joueurs connectés, mode Bedwars, match lancé (durées accélérées). */
-function setup(n = 2) {
+/**
+ * Salle de test : `n` joueurs connectés, mode Bedwars, match lancé (durées
+ * accélérées). `teams` : format Équipes (répartition automatique, ou imposée).
+ */
+function setup(n = 2, teams: boolean | number[] = false) {
   let now = 100_000;
   const room = new Room('BEDS01', 'toy-factory', now, TIME_SCALE);
   const slots = [0, 1, 2, 3, 4].slice(0, n) as PlayerSlot[];
@@ -68,6 +73,10 @@ function setup(n = 2) {
   }
   const arena = () => room.debugArena;
   expect(room.setMode(0, 'bedwars', now)).toBe(true);
+  if (teams) {
+    expect(room.setTeams(0, true, now)).toBe(true);
+    if (Array.isArray(teams)) for (const s of slots) room.setTeam(s, teams[s]!, now);
+  }
   arena().spawnRandom = () => 0;
   for (const s of slots) room.setReady(s, true, now);
   const seq = slots.map(() => 0);
@@ -256,6 +265,36 @@ describe('Bedwars : lits et réapparitions', () => {
     expect(pointBoxDistance([t.arena().players[1].sim.x, EYE_HEIGHT, t.arena().players[1].sim.z], bed)).toBeGreaterThan(BEDWARS.breakRange);
     for (let i = 0; i < 60; i++) t.tick([null, { k: KEY.use, y: phi + Math.PI }]);
     expect(t.arena().beds[0]).toBe(true);
+  });
+
+  it('entrées irrégulières : un trou de moins de 0,5 s ne remet pas à zéro, un joueur muet arrête', () => {
+    const t = setup(2);
+    const a = t.arena();
+    a.timeScale = 1; // durée réelle : 2 s
+    t.besideBed(0, 1);
+    const yaw = a.players[0].sim.yaw;
+    const hold = (sec: number) => {
+      for (let i = 0; i < Math.round(sec / SIM_DT); i++) t.tick([{ k: KEY.use, y: yaw }, null]);
+    };
+    const silent = (sec: number) => {
+      for (let i = 0; i < Math.round(sec / SIM_DT); i++) t.tick();
+    };
+    hold(1);
+    const before = a.players[0].breakT;
+    silent(BEDWARS.holdGrace * 0.8);
+    expect(a.players[0].breakT).toBeGreaterThan(before);
+    expect(t.until(() => !a.beds[1], 1.2, [{ k: KEY.use, y: yaw }, null])).toBe(true);
+    // Deuxième partie : plus aucune entrée pendant 0,7 s, le compteur retombe.
+    const u = setup(2);
+    const b = u.arena();
+    b.timeScale = 1;
+    u.besideBed(0, 1);
+    const y2 = b.players[0].sim.yaw;
+    for (let i = 0; i < Math.round(0.5 / SIM_DT); i++) u.tick([{ k: KEY.use, y: y2 }, null]);
+    expect(b.players[0].breakT).toBeGreaterThan(0.3);
+    for (let i = 0; i < Math.round((BEDWARS.holdGrace + 0.2) / SIM_DT); i++) u.tick();
+    expect(b.players[0].breakT).toBe(0);
+    expect(b.beds[1]).toBe(true);
   });
 
   it('être touché interrompt la destruction', () => {
@@ -803,5 +842,237 @@ describe('Bedwars : blocs', () => {
     expect(a.blocks.size).toBe(0);
     expect(a.physics.blockCount).toBe(0);
     expect(t.seen[0]!.blocks.size).toBe(0);
+  });
+});
+
+describe('Bedwars : équipes', () => {
+  /** Salon sans match (pour les règles de répartition). */
+  function lobby(n: number) {
+    const now = 100_000;
+    const room = new Room('TEAM01', 'toy-factory', now, TIME_SCALE);
+    const states: (RoomStateDTO | null)[] = [];
+    const notices: string[] = [];
+    for (let s = 0; s < n; s++) {
+      room.addMember(`jeton-${s}`, NAMES[s]!, {
+        id: `s${s}`,
+        emit: ((ev: string, payload: unknown) => {
+          if (ev === 'room:state') states[s] = payload as RoomStateDTO;
+          if (ev === 'notice') notices.push((payload as { message: string }).message);
+          return true;
+        }) as MemberSocket['emit'],
+      }, now);
+    }
+    return { room, states, notices, now };
+  }
+  const only4 = (slot: PlayerSlot, c: Partial<InputCmd>) => [0, 1, 2, 3].map((s) => (s === slot ? c : null));
+
+  it('salon : format réservé au Bedwars, répartition alternée, nouveaux venus dans l’équipe la moins nombreuse', () => {
+    const l = lobby(3);
+    expect(l.room.setTeams(0, true, l.now)).toBe(false);
+    expect(l.notices.at(-1)).toMatch(/réservé au mode Bedwars/);
+    l.room.setMode(0, 'bedwars', l.now);
+    l.room.setReady(1, true, l.now);
+    expect(l.room.setTeams(1, true, l.now)).toBe(true);
+    expect(l.states[0]!.teams).toBe(true);
+    expect(l.states[0]!.team.slice(0, 3)).toEqual([0, 1, 0]);
+    // Changer de format remet tout le monde « pas prêt ».
+    expect(l.states[0]!.players[1]!.ready).toBe(false);
+    // Le quatrième joueur rejoint l'équipe la moins nombreuse (Bleu).
+    l.room.addMember('jeton-3', 'Dan', { id: 's3', emit: (() => true) as MemberSocket['emit'] }, l.now);
+    expect(l.states[0]!.team.slice(0, 4)).toEqual([0, 1, 0, 1]);
+    // Autre mode : le format n'apparaît plus (mais reste mémorisé).
+    l.room.setMode(0, 'classic', l.now);
+    expect(l.states[0]!.teams).toBe(false);
+    l.room.setMode(0, 'bedwars', l.now);
+    expect(l.states[0]!.teams).toBe(true);
+  });
+
+  it('salon : changer d’équipe (échange à 2 contre 2 possible), refusé au-delà de deux d’écart', () => {
+    const l = lobby(3);
+    l.room.setMode(0, 'bedwars', l.now);
+    l.room.setTeams(0, true, l.now);
+    // 2 contre 1 : le seul Bleu ne peut pas passer Rouge (3 contre 0).
+    expect(l.room.setTeam(1, 0, l.now)).toBe(false);
+    expect(l.notices.at(-1)).toMatch(/déséquilibrées/);
+    // Un Rouge peut passer Bleu (1 contre 2).
+    expect(l.room.setTeam(2, 1, l.now)).toBe(true);
+    expect(l.states[0]!.team.slice(0, 3)).toEqual([0, 1, 1]);
+    // Valeurs invalides ignorées.
+    expect(l.room.setTeam(0, 2, l.now)).toBe(false);
+    expect(l.room.setTeam(0, -1, l.now)).toBe(false);
+    expect(l.room.setTeam(0, 0.5, l.now)).toBe(false);
+    // À quatre (0,1,1,1 puis 0,1,0,1) : un échange passe par un écart de deux.
+    l.room.addMember('jeton-3', 'Dan', { id: 's3', emit: (() => true) as MemberSocket['emit'] }, l.now);
+    expect(l.states[0]!.team.slice(0, 4)).toEqual([0, 1, 1, 0]);
+    expect(l.room.setTeam(0, 1, l.now)).toBe(true); // 1 contre 3 le temps de l'échange
+    expect(l.room.setTeam(1, 0, l.now)).toBe(true);
+    expect(l.states[0]!.team.slice(0, 4)).toEqual([1, 0, 1, 0]);
+  });
+
+  it('au lancement, des équipes déséquilibrées sont rééquilibrées (au plus un d’écart)', () => {
+    const t = setup(4, [1, 1, 1, 0]);
+    // Les choix 1-1-1-0 laissent 1 contre 3 : le dernier Bleu arrivé passe Rouge.
+    const team = t.states[0]!.team.slice(0, 4);
+    expect(team.filter((x) => x === 0)).toHaveLength(2);
+    expect(team.filter((x) => x === 1)).toHaveLength(2);
+    expect(t.arena().teams.slice(0, 4)).toEqual(team);
+  });
+
+  it('une base par équipe (face à face) : coéquipiers côte à côte, lit, forge et marchand partagés', () => {
+    const t = setup(4, true);
+    const a = t.arena();
+    expect(a.teams.slice(0, 4)).toEqual([0, 1, 0, 1]);
+    expect(a.bases.slice(0, 4)).toEqual([0, 3, 0, 3]);
+    expect(a.beds.slice(0, 4)).toEqual([true, true, true, true]);
+    // Coéquipiers sur la même île, à plus d'un mètre l'un de l'autre.
+    const p0 = a.players[0].sim;
+    const p2 = a.players[2].sim;
+    expect(Math.hypot(p0.x - p2.x, p0.z - p2.z)).toBeGreaterThan(1.2);
+    for (const s of [0, 2] as const) {
+      const sp = SKY_ISLANDS.bases![0]!.spawn.pos;
+      expect(Math.hypot(a.players[s].sim.x - sp[0], a.players[s].sim.z - sp[2])).toBeLessThan(3);
+    }
+    // Tout le monde est au sol, sur son île (personne ne tombe).
+    t.tick();
+    for (let i = 0; i < 60; i++) t.tick();
+    for (const s of [0, 1, 2, 3] as const) expect(Math.abs(a.players[s].sim.y - CENTER_TO_FEET)).toBeLessThan(0.1);
+    // Forge partagée : elle ne produit pas deux fois plus vite pour deux joueurs.
+    // Tout le monde au centre (loin des forges de base).
+    for (const s of [0, 1, 2, 3] as const) t.place(s, 4 * Math.cos(s * 1.5), 4 * Math.sin(s * 1.5));
+    t.tick();
+    a.forges.fill(0);
+    (a as unknown as { forgeT: number[] }).forgeT.fill(0);
+    const every = ECONOMY.forgeEvery * TIME_SCALE;
+    for (let i = 0; i < Math.round((every * 3.5) / (STEP_MS / 1000)); i++) t.tick();
+    expect(a.forges[0]).toBe(3);
+    expect(a.forges[3]).toBe(3);
+    // Les deux coéquipiers achètent chez le même marchand.
+    const m = SKY_ISLANDS.bases![0]!.merchant.pos;
+    a.players[2].coins = 10;
+    t.place(2, m[0] + 1, m[2]);
+    expect(a.nearMerchant(a.players[2])).toBe(true);
+    expect(a.buy(2, 'wool').ok).toBe(true);
+  });
+
+  it('pas de tir allié : balles, couteau, explosions et dégâts directs épargnent les coéquipiers', () => {
+    const t = setup(4, true);
+    const a = t.arena();
+    // Alice (Rouge) tire vers l'est : Chloé (Rouge) devant elle, Bob (Bleu) derrière Chloé.
+    t.place(0, 0, -6, -Math.PI / 2);
+    t.place(2, 3, -6);
+    t.place(1, 6, -6);
+    t.place(3, -20, 20);
+    t.tick();
+    t.tick(only4(0, { k: KEY.fire, y: -Math.PI / 2, p: 0, w: 0 }));
+    for (let i = 0; i < 5; i++) t.tick();
+    expect(a.players[2].hp).toBe(100);
+    // La balle a traversé la coéquipière et touché l'adversaire derrière elle.
+    expect(a.players[1].hp).toBeLessThan(100);
+    // Dégâts validés d'un coéquipier : refusés ; d'un adversaire : appliqués.
+    t.hurt(2, 0, 50);
+    expect(a.players[2].hp).toBe(100);
+    expect(a.players[2].lastHitBy).toBeNull();
+    t.hurt(2, 1, 30);
+    expect(a.players[2].hp).toBe(70);
+    // Grenade d'Alice : ni dégât ni souffle pour Chloé, Bob touché.
+    t.place(2, 0, 10);
+    t.place(1, 1.5, 10);
+    t.tick();
+    const blast = (a as unknown as { blast(o: PlayerSlot, id: number, w: number, c: number[], cfg: object, d: null): void }).blast.bind(a);
+    const hpBob = a.players[1].hp;
+    blast(0, 99, GRENADE.weaponId, [0.7, 1, 10], { ...GRENADE }, null);
+    expect(a.players[2].hp).toBe(70);
+    expect(a.players[2].sim.vy).toBeLessThanOrEqual(0);
+    expect(a.players[1].hp).toBeLessThan(hpBob);
+  });
+
+  it('pas de destruction du lit de son équipe ; le lit adverse tombe pour toute l’équipe', () => {
+    const t = setup(4, true);
+    const a = t.arena();
+    // Chloé à côté du lit de son équipe (celui d'Alice) : rien à détruire.
+    t.besideBed(2, 0);
+    t.tick();
+    expect(t.snaps[2]!.bw!.t).toBe(-1);
+    const yaw2 = a.players[2].sim.yaw;
+    for (let i = 0; i < Math.round((BEDWARS.breakTime * TIME_SCALE * 1.5) / SIM_DT); i++) t.tick(only4(2, { k: KEY.use, y: yaw2 }));
+    expect(a.beds.slice(0, 4)).toEqual([true, true, true, true]);
+    // Pas de bloc posé dans le lit de son équipe non plus, mais à côté : oui (pas un lit adverse).
+    // Chloé près du lit bleu : elle le détruit, pour Bob et Dan à la fois, en un seul événement.
+    t.besideBed(2, 1);
+    t.tick();
+    expect(t.snaps[2]!.bw!.t).toBe(1);
+    const yaw = a.players[2].sim.yaw;
+    expect(t.until(() => !a.beds[1], 2, only4(2, { k: KEY.use, y: yaw }))).toBe(true);
+    expect(a.beds.slice(0, 4)).toEqual([true, false, true, false]);
+    expect(t.beds).toEqual([{ owner: 1, by: 2 }]);
+    expect(a.players[2].coins).toBe(ECONOMY.bed);
+    // Le client dessine un seul lit par base : les deux entrées bleues sont tombées.
+    expect(t.snaps[0]!.bw!.a.slice(0, 4)).toEqual([1, 0, 1, 0]);
+  });
+
+  it('dernière équipe en jeu : victoire de toute l’équipe, même si l’un des siens est éliminé', () => {
+    const t = setup(4, true);
+    const a = t.arena();
+    a.destroyBed(1, 0);
+    a.destroyBed(0, 1);
+    expect(a.beds.slice(0, 4)).toEqual([false, false, false, false]);
+    // Alice (Rouge) meurt sans lit : éliminée ; la partie continue (Chloé reste).
+    t.hurt(0, 1, 200);
+    t.tick();
+    expect(t.room.eliminated[0]).toBe(true);
+    expect(t.room.phase).toBe('playing');
+    // Bob puis Dan (Bleu) tombent sous les coups de Chloé.
+    t.hurt(1, 2, 200);
+    t.tick();
+    expect(t.room.phase).toBe('playing');
+    t.hurt(3, 2, 200);
+    t.tick();
+    expect(t.room.phase).toBe('matchEnd');
+    const st = t.states[0]!;
+    expect(st.matchEndReason).toBe('lastStanding');
+    expect(st.matchWinnerTeam).toBe(0);
+    expect(st.matchWinner).toBe(2);
+    expect(st.teams).toBe(true);
+    expect(st.scores[2]).toBe(2);
+  });
+
+  it('fin du temps : l’équipe en jeu qui a le plus d’éliminations gagne', () => {
+    const t = setup(4, true);
+    const a = t.arena();
+    // Bleu marque deux éliminations, Rouge une.
+    t.hurt(0, 1, 200);
+    t.tick();
+    t.hurt(2, 3, 200);
+    t.tick();
+    t.hurt(1, 0, 200);
+    t.tick();
+    expect(t.room.scores.slice(0, 4)).toEqual([1, 1, 0, 1]);
+    expect(t.until(() => t.room.phase === 'matchEnd', 400)).toBe(true);
+    expect(t.states[0]!.matchWinnerTeam).toBe(1);
+    expect(t.states[0]!.matchEndReason).toBe('timeout');
+    expect(a.teams[t.states[0]!.matchWinner as number]).toBe(1);
+  });
+
+  it('départ en cours de partie : l’équipe continue ; une équipe vide perd', () => {
+    const t = setup(4, true);
+    t.room.removeMember(1, t.now, 'leave');
+    t.tick();
+    expect(t.room.phase).toBe('playing');
+    // Le lit bleu reste debout pour Dan.
+    expect(t.arena().beds[3]).toBe(true);
+    t.room.removeMember(3, t.now, 'leave');
+    t.tick();
+    expect(t.room.phase).toBe('matchEnd');
+    expect(t.states[0]!.matchWinnerTeam).toBe(0);
+  });
+
+  it('chacun pour soi par défaut : aucune équipe, tir sur tout le monde', () => {
+    const t = setup(3);
+    const a = t.arena();
+    expect(a.teams.slice(0, 3)).toEqual([-1, -1, -1]);
+    expect(a.bases.slice(0, 3)).toEqual([0, 2, 4]);
+    expect(t.states[0]!.teams).toBe(false);
+    t.hurt(2, 0, 30);
+    expect(a.players[2].hp).toBe(70);
   });
 });

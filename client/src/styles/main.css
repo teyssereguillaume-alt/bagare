@@ -14,6 +14,8 @@
   --p2: #3ccf6e;
   --p3: #a66bff;
   --p4: #ff5fa2;
+  --team0: #ff4d4d;
+  --team1: #2f8bff;
   --danger: #ff3b4f;
   --shadow: 0 6px 0 var(--ink);
   --radius: 18px;
@@ -2923,4 +2925,222 @@ html.touch .hud {
 .hud .shop-state,
 .hud .shop-hint {
   pointer-events: none;
+}
+
+/* ------------------------------------------------------------ Bedwars en équipes (Rouge contre Bleu) */
+.format-box.hidden {
+  display: none;
+}
+.format-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.format-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 0 var(--ink);
+}
+.format-card:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.format-card.selected {
+  background: #fff3c4;
+  box-shadow: 0 0 0 3px var(--yellow), 0 4px 0 var(--ink);
+}
+.format-icon {
+  grid-row: span 2;
+  font-size: 24px;
+}
+.format-name {
+  font-family: var(--font-title);
+  font-size: 15px;
+  letter-spacing: 0.5px;
+}
+.format-desc {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--ink-soft);
+}
+.lobby-players.teams {
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+}
+.team-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 4px solid var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 5px 0 var(--ink);
+  min-width: 0;
+}
+.team-col.team0 {
+  background: linear-gradient(#ffd6d6, #fff);
+}
+.team-col.team1 {
+  background: linear-gradient(#d3e6ff, #fff);
+}
+.team-head {
+  font-family: var(--font-title);
+  font-size: 18px;
+  letter-spacing: 1px;
+  text-align: center;
+  color: #fff;
+  -webkit-text-stroke: 1px var(--ink);
+  text-shadow: 0 2px 0 var(--ink);
+}
+.team-col.team0 .team-head {
+  color: var(--team0);
+}
+.team-col.team1 .team-head {
+  color: var(--team1);
+}
+.lobby-players.teams .vs {
+  align-self: center;
+}
+.lobby-players.teams .pcard {
+  min-height: 110px;
+  padding: 10px;
+}
+.lobby-players.teams .pcard .pname {
+  font-size: 18px;
+}
+.pcard.team0,
+.pcard.team0.p0,
+.pcard.team0.p1,
+.pcard.team0.p2,
+.pcard.team0.p3,
+.pcard.team0.p4 {
+  background: linear-gradient(#ffcfcf, #fff);
+}
+.pcard.team1,
+.pcard.team1.p0,
+.pcard.team1.p1,
+.pcard.team1.p2,
+.pcard.team1.p3,
+.pcard.team1.p4 {
+  background: linear-gradient(#cfe2ff, #fff);
+}
+.pcard.team0 .avatar {
+  background: var(--team0) !important;
+}
+.pcard.team1 .avatar {
+  background: var(--team1) !important;
+}
+.btn.team-join.team0 {
+  background: var(--team0);
+  color: #fff;
+}
+.btn.team-join.team1 {
+  background: var(--team1);
+  color: #fff;
+}
+.score-box.team0 {
+  background: var(--team0) !important;
+}
+.score-box.team1 {
+  background: var(--team1) !important;
+}
+.rank-row.team0 {
+  background: var(--team0) !important;
+}
+.rank-row.team1 {
+  background: var(--team1) !important;
+}
+.team-verdict {
+  padding: 4px 18px;
+  border: 4px solid var(--ink);
+  border-radius: 99px;
+  font-family: var(--font-title);
+  font-size: clamp(20px, 3.4vw, 34px);
+  letter-spacing: 1px;
+  color: #fff;
+  text-shadow: 0 2px 0 var(--ink);
+  box-shadow: 0 5px 0 var(--ink);
+}
+.team-verdict.team0 {
+  background: var(--team0);
+}
+.team-verdict.team1 {
+  background: var(--team1);
+}
+@media (max-width: 560px) {
+  .lobby-players.teams {
+    grid-template-columns: 1fr;
+  }
+  .format-picker {
+    grid-template-columns: 1fr;
+  }
+}
+/* Résultats en équipes : tout dans le flux (titre compris), classement en deux colonnes. */
+.results.teams {
+  gap: 6px;
+  padding-bottom: 3vh;
+}
+.results.teams .verdict {
+  position: static;
+  font-size: clamp(36px, 6.5vw, 100px);
+  line-height: 1;
+  -webkit-text-stroke: 3px var(--ink);
+  text-shadow: 0 6px 0 var(--ink);
+}
+.results.teams .final-score {
+  font-size: 32px;
+}
+.team-ranking {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 220px));
+  gap: 10px;
+  align-items: start;
+}
+.team-ranking .ranking {
+  width: auto;
+}
+@media (max-height: 480px) {
+  .results.teams {
+    gap: 4px;
+    padding-bottom: 2vh;
+  }
+  .results.teams .stats,
+  .results.teams .mode-tag {
+    display: none;
+  }
+  .results.teams .final-score {
+    font-size: 24px;
+  }
+  .results.teams .team-verdict {
+    font-size: 18px;
+    padding: 2px 12px;
+  }
+}
+.results.teams .ranking {
+  gap: 4px;
+  margin: 0;
+}
+.results.teams .rank-row {
+  padding: 1px 12px;
+  font-size: 16px;
+  border-width: 3px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.results.teams .rank-row .rk {
+  font-size: 18px;
+}
+.results.teams .rank-row .rs {
+  font-size: 22px;
 }

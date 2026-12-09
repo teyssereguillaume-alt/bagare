@@ -3,7 +3,7 @@
  * prédiction, interpolation de l'adversaire, effets, audio et HUD.
  */
 import * as THREE from 'three';
-import { BEDWARS, SHOP_ITEMS } from '@shared/constants/bedwars';
+import { BEDWARS, SHOP_ITEMS, TEAMS } from '@shared/constants/bedwars';
 import { ownsWeapon } from '@shared/sim/state';
 import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
 import { getMode, gunGameWeapon } from '@shared/constants/modes';
@@ -64,7 +64,7 @@ import { MerchantsView } from './Merchants';
 import { BlocksView } from './Blocks';
 import { shopBlock, type ShopStock } from '../ui/Shop';
 import { FPSCamera } from './Camera';
-import { PLAYER_COLORS } from './Characters';
+import { PLAYER_COLORS, setSlotTeams, slotColor, slotTeam } from './Characters';
 import { Effects, type ProjectileVisual } from './Effects';
 import { GearVisuals } from './Gear';
 import { MineVisuals } from './Mines';
@@ -593,7 +593,7 @@ export class Game {
     this.stats = emptyStats();
     this.predictedHits = [];
     this.input.enabled = true;
-    this.viewModel.setArmColor(PLAYER_COLORS[this.mySlot]);
+    this.viewModel.setArmColor(slotColor(this.mySlot));
     for (const p of this.players) {
       p.avatar.setMode('play');
       p.avatar.revive();
@@ -631,7 +631,7 @@ export class Game {
     const draw = s.matchWinner === -1 || s.matchWinner === null;
     const slots = this.matchSlots.slice().sort((a, b) => (s.scores[b] ?? 0) - (s.scores[a] ?? 0));
     for (const p of this.players) p.avatar.root.visible = false;
-    if (slots.length <= 2) {
+    if (slots.length <= 2 && s.matchWinnerTeam === null) {
       // Face-à-face historique : vainqueur à droite, perdant à gauche.
       const winner = draw ? (slots[0] ?? 0) : (s.matchWinner as number);
       const loser = slots.find((i) => i !== winner) ?? (winner === 0 ? 1 : 0);
@@ -650,13 +650,16 @@ export class Game {
       return;
     }
     // Plus de deux joueurs : le vainqueur au centre, un peu en avant ; les autres alternent à gauche et à droite.
-    const order = draw ? slots : [s.matchWinner as number, ...slots.filter((i) => i !== s.matchWinner)];
+    // En équipes : toute l'équipe gagnante devant, en pose de victoire.
+    const winners = draw ? [] : slots.filter((i) => this.isMatchWinner(s, i));
+    const lead = draw ? -1 : winners.includes(s.matchWinner as number) ? (s.matchWinner as number) : (winners[0] ?? -1);
+    const order = draw ? slots : [lead, ...winners.filter((i) => i !== lead), ...slots.filter((i) => !winners.includes(i))].filter((i) => i >= 0);
     order.forEach((slot, k) => {
       const p = this.players[slot]!;
       p.avatar.revive();
       p.avatar.root.visible = true;
       const first = k === 0;
-      p.avatar.setMode(draw ? 'idle' : first ? 'victory' : 'defeat');
+      p.avatar.setMode(draw ? 'idle' : winners.includes(slot) ? 'victory' : 'defeat');
       const side = k === 0 ? 0 : k % 2 === 1 ? -1 : 1;
       const lane = Math.ceil(k / 2);
       const off = side * lane * 1.5;
@@ -664,6 +667,28 @@ export class Game {
       p.avatar.root.position.set(sc.cx + sc.px * off - sc.dx * back, 0, sc.cz + sc.pz * off - sc.dz * back);
       p.avatar.root.rotation.y = Math.PI + sc.angle - side * 0.25;
     });
+  }
+
+  /**
+   * Bedwars en équipes : couleurs Rouge / Bleu sur les personnages, le bras
+   * en vue subjective, les lits, les blocs et les auvents des marchands.
+   */
+  private applyTeams(s: RoomStateDTO): void {
+    if (!setSlotTeams(s.teams ? s.team : null)) return;
+    for (const p of this.players) p.avatar.setColor(slotColor(p.slot));
+    this.viewModel.setArmColor(slotColor(this.mySlot));
+  }
+
+  /** Le joueur a-t-il gagné le match (lui ou son équipe) ? */
+  private isMatchWinner(s: RoomStateDTO, slot: number): boolean {
+    if (s.matchWinnerTeam !== null && s.matchWinnerTeam !== undefined) return s.team[slot] === s.matchWinnerTeam;
+    return s.matchWinner === slot;
+  }
+
+  /** Équipe gagnante (format Équipes) : nom, sinon null. */
+  private teamLabel(slot: number): string {
+    const t = slotTeam(slot);
+    return t >= 0 ? `l’équipe ${TEAMS[t]!.name}` : (this.names[slot] ?? '?');
   }
 
   /** Nom de chaque emplacement (« Joueur N » si la place est vide). */
@@ -674,6 +699,7 @@ export class Game {
   onRoomState(s: RoomStateDTO): void {
     const prev = this.room;
     this.room = s;
+    this.applyTeams(s);
     if (this.mode !== 'match') return;
     this.hud.setRoom(s);
     const phaseChanged = !prev || prev.phase !== s.phase || prev.round !== s.round;
@@ -723,7 +749,7 @@ export class Game {
         else this.audio.roundLose();
       }
       if (s.phase === 'matchEnd') {
-        if (s.matchWinner === s.you) this.audio.victory();
+        if (this.isMatchWinner(s, s.you)) this.audio.victory();
         else this.audio.defeat();
         this.input.exitLock();
         this.placeVictoryScene(s);
@@ -1166,13 +1192,20 @@ export class Game {
   onBed(ev: BedEvent): void {
     if (this.mode !== 'match' || !this.room) return;
     this.bedsBroken++;
-    const owner = this.names[ev.owner] ?? '?';
+    const owner = this.teamLabel(ev.owner);
     const by = ev.by !== null ? (this.names[ev.by] ?? '?') : null;
-    if (ev.owner === this.mySlot) {
+    const mine = ev.owner === this.mySlot || (slotTeam(ev.owner) >= 0 && slotTeam(ev.owner) === slotTeam(this.mySlot));
+    const ours = ev.by !== null && (ev.by === this.mySlot || (slotTeam(ev.by) >= 0 && slotTeam(ev.by) === slotTeam(this.mySlot)));
+    if (mine && slotTeam(this.mySlot) >= 0) {
+      this.audio.bedAlarm();
+      this.hud.showNotice(by ? `${by} a détruit le lit de ton équipe ! Votre prochaine mort sera définitive.` : 'Le lit de ton équipe est tombé : ta prochaine mort sera définitive.', true, 4000);
+    } else if (ours && ev.by !== this.mySlot) {
+      this.hud.showNotice(`${by} a détruit le lit de ${owner} !`, false, 3000);
+    } else if (ev.owner === this.mySlot) {
       this.audio.bedAlarm();
       this.hud.showNotice(by ? `${by} a détruit ton lit ! Ta prochaine mort sera définitive.` : 'Ton lit est tombé : ta prochaine mort sera définitive.', true, 4000);
     } else if (ev.by === this.mySlot) {
-      this.hud.showNotice(`Lit de ${owner} détruit ! Sa prochaine mort sera définitive.`, false, 3000);
+      this.hud.showNotice(slotTeam(ev.owner) >= 0 ? `Lit de ${owner} détruit ! Leur prochaine mort sera définitive.` : `Lit de ${owner} détruit ! Sa prochaine mort sera définitive.`, false, 3000);
     } else if (by) {
       this.hud.showNotice(`${by} a détruit le lit de ${owner}.`, false, 2500);
     }
@@ -1215,7 +1248,8 @@ export class Game {
     const spread = effectiveSpread(w, s.aiming, Math.hypot(s.vx, s.vz), s.grounded);
     const rand = shotRandom(inputSeq);
     // Adversaires touchables : un adversaire invisible est un leurre, pas de prédiction de touche.
-    const foes = this.foeSlots
+    // En équipes, les balles traversent les coéquipiers (comme sur le serveur).
+    const foes = this.enemySlots
       .map((i) => this.net.interpolatePlayer(i, renderTime))
       .filter((o): o is PlayerSnap => !!o && (o.f & SNAP_FLAG.alive) !== 0 && (o.f & SNAP_FLAG.invisible) === 0 && this.room?.phase !== 'roundEnd');
     let hitPoint: THREE.Vector3 | null = null;
@@ -1287,6 +1321,12 @@ export class Game {
   /** Adversaires du match (emplacements). */
   private get foeSlots(): number[] {
     return this.matchSlots.filter((i) => i !== this.mySlot);
+  }
+
+  /** Adversaires au sens du tir : les autres joueurs, sauf ceux de mon équipe (Bedwars en équipes). */
+  private get enemySlots(): number[] {
+    const mine = slotTeam(this.mySlot);
+    return this.foeSlots.filter((i) => mine < 0 || slotTeam(i) !== mine);
   }
 
   /** Interpolation et rendu d'un adversaire (personnage, déguisement, bouclier, pas). */
@@ -1545,7 +1585,7 @@ export class Game {
     const switchProg = st.switchT > 0 ? 1 - st.switchT / w.switchTime : -1;
     this.viewModel.update(dt, {
       weapon: this.buildMode ? BLOCK_VIEW : this.isTrapper ? NO_WEAPON : this.isKnife ? KNIFE_WEAPON : st.weapon,
-      blockColor: this.buildType === STONE ? 0x9aa0aa : (PLAYER_COLORS[this.mySlot] ?? 0xffffff),
+      blockColor: this.buildType === STONE ? 0x9aa0aa : slotColor(this.mySlot),
       speed,
       grounded: st.grounded,
       sprinting: st.sprinting,
@@ -1980,8 +2020,8 @@ export class Game {
       return;
     }
     const key = this.input.touch ? 'Maintiens 🛏️ LIT' : 'Maintiens F';
-    const name = this.names[t] ?? '?';
-    const color = `#${(PLAYER_COLORS[t] ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    const name = this.teamLabel(t);
+    const color = `#${slotColor(t).toString(16).padStart(6, '0')}`;
     this.hud.setUsePrompt(this.bw.p > 0 ? `Destruction du lit de ${name}…` : `${key} : détruire le lit de ${name}`, this.bw.p, color);
   }
 
@@ -1999,7 +2039,9 @@ export class Game {
       this.hud.setModeInfo(`🛏️ Défends ton lit, détruis ceux des autres (${keyLabel.use()} maintenu ${BEDWARS.breakTime} s)`, 'neutral');
       return;
     }
-    const foes = this.matchSlots.filter((i) => i !== this.mySlot && bw.a[i] === 1).length;
+    // Lits adverses : un par base (les coéquipiers adverses partagent le leur).
+    const myTeam = slotTeam(this.mySlot);
+    const foes = new Set(this.matchSlots.filter((i) => i !== this.mySlot && bw.a[i] === 1 && (myTeam < 0 || slotTeam(i) !== myTeam)).map((i) => bw.b[i])).size;
     const mine = bw.a[this.mySlot] === 1;
     if (room.phase === 'sudden') {
       const alive = this.matchSlots.filter((i) => !room.eliminated.includes(i as PlayerSlot)).length;
@@ -2007,7 +2049,7 @@ export class Game {
       return;
     }
     this.hud.setModeInfo(
-      `${mine ? '🛏️ Ton lit est debout' : '❌ Ton lit est détruit : ne meurs pas !'} • ${foes} lit${foes > 1 ? 's' : ''} adverse${foes > 1 ? 's' : ''} • tous les lits tombent dans ${clock}`,
+      `${myTeam >= 0 ? `${TEAMS[myTeam]!.name} • ` : ''}${mine ? (myTeam >= 0 ? '🛏️ Le lit de ton équipe est debout' : '🛏️ Ton lit est debout') : myTeam >= 0 ? '❌ Le lit de ton équipe est détruit : ne meurs pas !' : '❌ Ton lit est détruit : ne meurs pas !'} • ${foes} lit${foes > 1 ? 's' : ''} adverse${foes > 1 ? 's' : ''} • tous les lits tombent dans ${clock}`,
       mine ? 'mine' : 'alert',
     );
   }
@@ -2437,6 +2479,10 @@ export class Game {
       knife: this.isKnife,
       bedwars: this.bw ? { bases: this.bw.b, beds: this.bw.a, progress: this.bw.p, target: this.bw.t } : null,
       bedViews: this.beds?.count ?? null,
+      bedColors: this.beds?.colors ?? [],
+      avatarColors: this.players.map((p) => p.avatar.color),
+      armColor: slotColor(this.mySlot),
+      myTeam: slotTeam(this.mySlot),
       bedsBroken: this.bedsBroken,
       coins: this.bw ? this.bw.c : null,
       armor: this.bw ? this.bw.ar : null,

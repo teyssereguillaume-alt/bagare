@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { BLOCK, CRACK_STAGES, STONE, keyCell, unpackBlock } from '@shared/sim/blocks';
-import { PLAYER_COLORS } from './Characters';
+import { slotColor } from './Characters';
 import { toon } from './Materials';
 
 const STONE_COLOR = 0x9aa0aa;
@@ -161,7 +161,7 @@ export class BlocksView {
   /** Couleur d'un bloc (pour les éclats quand il se brise). */
   colorOf(state: number): number {
     const b = unpackBlock(state);
-    return b.type === STONE ? STONE_COLOR : (PLAYER_COLORS[b.owner] ?? 0xffffff);
+    return b.type === STONE ? STONE_COLOR : slotColor(b.owner);
   }
 
   /** Un bloc apparaît, change (fissures) ou disparaît (état -1). */
@@ -197,7 +197,7 @@ export class BlocksView {
     }
     this.ghost.visible = true;
     this.ghost.position.set(cell[0] + 0.5, cell[1] + 0.5, cell[2] + 0.5);
-    const c = !ok ? 0xff4d4d : type === STONE ? STONE_COLOR : (PLAYER_COLORS[owner] ?? 0xffffff);
+    const c = !ok ? 0xff4d4d : type === STONE ? STONE_COLOR : slotColor(owner);
     this.ghostFill.color.setHex(c);
     this.ghostEdges.color.setHex(ok ? 0xffffff : 0xff4d4d);
   }

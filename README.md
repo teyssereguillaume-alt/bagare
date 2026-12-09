@@ -311,7 +311,7 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 | 🙈 **Cache-cache** | Un chercheur contre tous : les autres se déguisent en objets de l'arène, il doit les trouver et leur tirer dessus | 3 points | 20 s pour se cacher + 3 min de recherche |
 | 💥 **Explosif** | Tout le monde est piégeur : pas d'arme, mines sans limite et grenades à volonté | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
 | 🔪 **Corps à corps** | Couteau seulement, dans le pénitencier : 3 coups éliminent, un seul dans le dos | 5 manches gagnées | Manches de 90 s + 30 s de mort subite |
-| 🛏️ **Bedwars** | Chacun son île et son lit dans l'Archipel : on réapparaît tant que son lit est debout | Dernier joueur en jeu | 7 min, puis tous les lits tombent ; 3 min encore au plus |
+| 🛏️ **Bedwars** | Chacun son île et son lit dans l'Archipel (ou, en équipes, Rouge contre Bleu) : on réapparaît tant que son lit est debout | Dernier joueur (ou dernière équipe) en jeu | 7 min, puis tous les lits tombent ; 3 min encore au plus |
 
 - **Modes à réapparition** (match à mort, colline, course aux armes) : le joueur
   éliminé réapparaît au bout de 3 s à un point tiré au sort, loin des adversaires
@@ -395,8 +395,8 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 
   Une vie par manche, comme le duel classique ; toutes les mines disparaissent à
   chaque nouvelle manche. Trousses de soin présentes.
-- **Bedwars** (étapes 1 à 3 sur 4 : îles, lits, réapparition, élimination ;
-  pièces et boutique ; blocs) : se joue
+- **Bedwars** (4 étapes : îles, lits, réapparition, élimination ; pièces et
+  boutique ; blocs ; équipes) : se joue
   **toujours dans l'Archipel**. Chaque joueur a son île et son **lit** (à sa couleur,
   repéré de loin par un faisceau lumineux) ; à 2 joueurs, les îles sont opposées,
   à 3 ou plus, réparties au mieux.
@@ -459,10 +459,30 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
     - un bloc arrête balles, grenades et regards, et abrite d'une explosion : on
       peut emmurer son lit (il faut alors casser les blocs pour l'atteindre).
 
-  Prévu ensuite : blocs à poser et casser (étape 3),
-  équipes Rouge contre Bleu (étape 4). **Provisoire** : en attendant les blocs, des
-  ponts de planches fixes relient chaque île au centre ; ils disparaîtront à
-  l'étape 3, quand les joueurs construiront leurs propres ponts.
+  - **Format Solo ou Équipes**, choisi dans le salon par n'importe quel joueur
+    (seulement en Bedwars ; Solo par défaut). En **Équipes**, c'est **Rouge contre
+    Bleu** :
+    - répartition automatique en alternance, puis chacun peut changer de camp
+      (bouton « REJOINDRE … ») ; un écart de deux joueurs est permis le temps d'un
+      échange (le salon prévient), au-delà le serveur refuse ; au lancement, les
+      équipes sont rééquilibrées (au plus un joueur d'écart, les derniers arrivés
+      changent de camp). Les nouveaux venus rejoignent l'équipe la moins nombreuse ;
+    - chaque équipe a **une île** (face à face), **un lit, une forge et un
+      marchand** partagés ; les coéquipiers apparaissent côte à côte ;
+    - **pas de tir allié** : balles et plombs traversent les coéquipiers, couteau,
+      roquettes et grenades ne les blessent ni ne les projettent ;
+    - on **ne peut pas casser le lit de son équipe** ; le lit adverse détruit l'est
+      pour toute l'équipe (une seule alerte) ;
+    - **la dernière équipe en jeu gagne** (même si certains des siens sont
+      éliminés) ; à la fin du temps, l'équipe en jeu qui a le plus d'éliminations,
+      puis de dégâts ;
+    - couleurs d'équipe sur les personnages, le bras en vue subjective, les lits,
+      la laine, les auvents des marchands, le tableau des scores (Rouge à gauche,
+      Bleu à droite) et l'écran de fin (« L'ÉQUIPE ROUGE GAGNE », total de chaque
+      camp, classement en deux colonnes).
+  - Destruction d'un lit : la touche **F** compte comme maintenue tant que les
+    entrées du joueur arrivent à moins de **0,5 s** d'intervalle (téléphone lent,
+    réseau irrégulier) ; un joueur qui ne répond plus arrête la destruction.
 - **Corps à corps** : se joue **toujours dans le pénitencier** (choisir le mode
   sélectionne cette arène ; les autres sont grisées et refusées par le serveur tant
   que le mode est choisi). Chacun n'a qu'un **couteau** :
@@ -537,6 +557,7 @@ inflige aussi des dégâts réduits (×0,4) à son tireur et projette les joueur
 | `npm run test:explosive` | Mode Explosif : tous piégeurs, mines sans limite, grenades à volonté, ordinateur contre téléphone (voir §6) |
 | `npm run test:knife` | Mode Corps à corps : arène imposée, couteau, coups de face et dans le dos, ordinateur contre téléphone (voir §6) |
 | `npm run test:bedwars` | Mode Bedwars : Archipel imposé, lits, réapparition, destruction au clavier et au doigt, chute, élimination (voir §6) |
+| `npm run test:teams` | Bedwars en équipes à quatre navigateurs : salon, couleurs, pas de tir allié, lit d'équipe, victoire d'équipe (voir §6) |
 | `npm run test:latence` | Retour de touche avec 250 ms de latence simulée (voir §6) |
 | `npm run zip` | Crée `DUEL-ZONE.zip` à la racine du projet |
 
@@ -566,7 +587,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**239 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**251 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -650,7 +671,7 @@ Socket.IO à un vrai serveur :
   dégâts, mur qui arrête le coup mais pas les barreaux d'une cellule, compensation de
   latence (cible replacée où l'attaquant la voyait), Blindage qui survit au coup dans
   le dos ; salon : le mode impose le pénitencier et refuse une autre arène.
-- **Bedwars** (`tests/bedwars.test.ts`, 32 tests) : Archipel (6 îles symétriques à
+- **Bedwars** (`tests/bedwars.test.ts`, 43 tests) : Archipel (6 îles symétriques à
   60°, apparitions et lit sur la même île, au sol ; une chute hors de l'île passe sous
   la limite du vide ; points d'apparition tirés seulement au-dessus du sol), répartition
   des bases selon le nombre de joueurs ; salon : arène imposée par le mode et refusée
@@ -679,7 +700,21 @@ Socket.IO à un vrai serveur :
   interdite) ; balles qui cassent la laine en deux coups et la pierre en sept, avec
   fissures envoyées ; grenade qui brise la laine proche et entame la pierre ;
   boutique de blocs plafonnée, kit de blocs rendu à la mort ; client en retard
-  resynchronisé ; arène vidée à la partie suivante.
+  resynchronisé ; arène vidée à la partie suivante. Touche F : un trou de moins de
+  0,5 s dans les entrées ne remet pas la destruction à zéro, un joueur muet l'arrête.
+  Étape 4 (équipes) : format réservé au Bedwars, répartition alternée, nouveaux venus
+  dans l'équipe la moins nombreuse, format gardé d'un mode à l'autre ; changement
+  d'équipe (refus au-delà de deux d'écart, échange à 2 contre 2 possible, valeurs
+  invalides ignorées) ; rééquilibrage au lancement ; une base par équipe, face à
+  face, coéquipiers côte à côte sur l'île, forge qui ne produit pas plus vite à deux,
+  marchand partagé ; pas de tir allié (balle qui traverse le coéquipier et touche
+  l'adversaire derrière, dégâts et souffle de grenade refusés au coéquipier) ;
+  lit de son équipe intouchable, lit adverse détruit pour toute l'équipe en un seul
+  événement ; victoire de la dernière équipe en jeu (même avec un éliminé) ; fin
+  au temps aux éliminations d'équipe ; départ d'un joueur (l'équipe continue, une
+  équipe vide perd) ; Solo par défaut. Plus un test réseau (`integration.test.ts`) :
+  format et équipe choisis par messages, charges utiles invalides ignorées, refus
+  pendant le match.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
@@ -837,6 +872,21 @@ prédiction du client suit le serveur) ; deux balles de pistolet brisent un bloc
 qui disparaît chez Bob ; sur le téléphone, bouton « 🧱 BLOCS », TIR devenu « POSER »,
 VISER devenu « BLOC ». Captures `90` à `104`.
 
+`npm run test:teams` joue le **Bedwars en équipes** avec quatre navigateurs (Alice,
+Bob, Chloé, Dan) : le choix Solo / Équipes n'apparaît qu'en Bedwars ; Bob choisit
+« Équipes » et les quatre salons montrent Rouge (Alice, Chloé) contre Bleu (Bob,
+Dan) ; Dan passe Rouge (avertissement « 3 contre 1 »), Chloé passe Bleu (2 contre
+2) ; en jeu, une base par équipe, deux lits (rouge et bleu) chez tous, tableau Rouge
+à gauche et Bleu à droite, personnages et bras aux couleurs d'équipe ; une balle
+d'Alice traverse Dan sans le blesser et touche Bob derrière lui ; Dan, à côté du lit
+de son équipe, n'a pas d'invite et F ne casse rien ; Alice détruit le lit bleu
+(« détruire le lit de l'équipe Bleu ») pour Bob et Chloé à la fois ; Bob puis Chloé
+éliminés : l'équipe Rouge gagne (« VICTOIRE » chez Alice et Dan, « DÉFAITE » chez
+Bob, « L'ÉQUIPE ROUGE GAGNE », total « Rouge 2 – 0 Bleu »). Les trois autres pages
+sont gelées quelques secondes pendant le tir et la destruction du lit : quatre
+pages rendues par le processeur font tomber chacune à quelques images par seconde.
+Captures `110` à `115`.
+
 ```bash
 npm install --no-save playwright
 npx playwright install chromium
@@ -851,6 +901,7 @@ npm run test:trapper
 npm run test:explosive
 npm run test:knife
 npm run test:bedwars
+npm run test:teams
 npm run test:latence   # le marqueur de touche doit précéder la confirmation du serveur
 ```
 
@@ -1100,7 +1151,7 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
 - Le mode et l'arène se choisissent dans le salon : ils ne changent pas pendant un
   match. Après le match, **REVANCHE** rejoue le même mode dans la même arène et
   **MODE / ARÈNE** ramène tous les joueurs au salon.
-- Parties à plusieurs : pas d'équipes (chacun pour soi uniquement) ; la Chasse reste
+- Parties à plusieurs : chacun pour soi, sauf le Bedwars qui se joue aussi en équipes ; la Chasse reste
   à 2 joueurs ; on ne rejoint pas un match déjà commencé. Les arènes ont été dessinées
   pour des duels puis agrandies de 40 % : à 5, elles restent plus encombrées qu'à 2.
   L'équilibre à 3, 4 ou 5 joueurs
@@ -1153,7 +1204,9 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   latence, un joueur peut être touché juste après avoir reculé (comme pour les tirs).
   L'équilibre (34 dégâts, 0,5 s, coup dans le dos mortel, Camouflage permis) n'a été
   testé que par des robots.
-- Bedwars : étapes 1 à 3 faites (pas encore d'équipes). Les blocs n'ont pas
+- Bedwars : les 4 étapes sont faites. Équipes : deux seulement (Rouge, Bleu), sans
+  discussion d'équipe ni marqueur des coéquipiers à travers les murs ; un joueur
+  qui quitte la partie laisse son équipe en infériorité (pas de remplacement). Les blocs n'ont pas
   d'outil dédié pour les casser (on tire dessus) ; pas d'accroupissement pour
   construire au bord du vide sans tomber (l'aide au pont compense). Destruction du lit à la touche F (pas au
   tir). Pas de mine à acheter (le piégeur n'est pas permis). L'équilibre (5 s de

@@ -247,6 +247,20 @@ export class GameServer {
       if (ctx) ctx.room.setMode(ctx.slot, payload.mode, now());
     });
 
+    socket.on('room:teams', (payload) => {
+      if (!this.limit(socket, 'room')) return;
+      if (!isPlainObject(payload) || typeof payload.on !== 'boolean') return;
+      const ctx = this.roomOf(socket);
+      if (ctx) ctx.room.setTeams(ctx.slot, payload.on, now());
+    });
+
+    socket.on('room:team', (payload) => {
+      if (!this.limit(socket, 'room')) return;
+      if (!isPlainObject(payload) || typeof payload.team !== 'number' || !Number.isInteger(payload.team)) return;
+      const ctx = this.roomOf(socket);
+      if (ctx) ctx.room.setTeam(ctx.slot, payload.team, now());
+    });
+
     socket.on('room:rematch', () => {
       if (!this.limit(socket, 'room')) return;
       const ctx = this.roomOf(socket);
