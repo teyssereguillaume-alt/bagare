@@ -267,6 +267,14 @@ export class GameServer {
       if (ctx) ctx.room.queueInputs(ctx.slot, cmds, now());
     });
 
+    socket.on('shop:buy', (payload, ack) => {
+      if (typeof ack !== 'function') return;
+      if (!this.limit(socket, 'shop')) return ack({ ok: false, msg: 'Doucement : trop d’achats d’un coup' });
+      if (!isPlainObject(payload) || typeof payload.item !== 'string' || payload.item.length > 16) return ack({ ok: false, msg: 'Article inconnu' });
+      const ctx = this.roomOf(socket);
+      ack(ctx ? ctx.room.buy(ctx.slot, payload.item) : { ok: false, msg: 'Pas de partie en cours' });
+    });
+
     socket.on('time:ping', (_clientTime, ack) => {
       if (typeof ack !== 'function') return;
       if (!this.limit(socket, 'ping')) return;

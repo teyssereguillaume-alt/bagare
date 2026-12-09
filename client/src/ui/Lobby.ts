@@ -9,7 +9,7 @@ import { GRENADE } from '@shared/constants/game';
 import { keyLabel } from './keys';
 import { MODES, getMode, type ModeId } from '@shared/constants/modes';
 import { LOBBY_MAPS, MAPS } from '@shared/maps';
-import { BEDWARS } from '@shared/constants/bedwars';
+import { BEDWARS, ECONOMY } from '@shared/constants/bedwars';
 import type { LobbyPlayer, RoomStateDTO } from '@shared/types/protocol';
 import { SLOTS } from '@shared/types/protocol';
 import { h } from './dom';
@@ -268,10 +268,12 @@ export class Lobby {
         ? ''
         : mode.explosive
           ? 'Mode Explosif : tout le monde joue le piégeur'
+          : mode.bedwars
+            ? `Bedwars : il faut une arme pour commencer ; tu joueras ${getClass(effectiveClass(mode, id)).name}`
           : `Pas dans ce mode (arme imposée) : tu joueras ${getClass(effectiveClass(mode, id)).name}`;
     }
     if (mode.bedwars) {
-      this.gearNote.textContent = `Bedwars, dans l’Archipel (arène imposée) : chacun a son île et son lit. Tant que ton lit est debout, tu réapparais ${BEDWARS.respawn} s après chaque mort ; sinon, la mort est définitive. Pour détruire un lit adverse, approche-toi et maintiens ${keyLabel.use()} pendant ${BEDWARS.breakTime} s (un dégât reçu interrompt). Gare au vide : une chute compte pour le dernier joueur qui t’a touché. À ${Math.round(BEDWARS.bedsGoneAt / 60)} min, tous les lits tombent ; le dernier en jeu gagne.`;
+      this.gearNote.textContent = `Bedwars, dans l’Archipel (arène imposée) : chacun a son île et son lit. Tant que ton lit est debout, tu réapparais ${BEDWARS.respawn} s après chaque mort ; sinon, la mort est définitive. Pour détruire un lit adverse, approche-toi et maintiens ${keyLabel.use()} pendant ${BEDWARS.breakTime} s (un dégât reçu interrompt). Gare au vide : une chute compte pour le dernier joueur qui t’a touché. À ${Math.round(BEDWARS.bedsGoneAt / 60)} min, tous les lits tombent ; le dernier en jeu gagne. Pièces 🪙 : la forge de ton île (une toutes les ${ECONOMY.forgeEvery} s, pillable), le pied du rocher central (une par seconde), les éliminations et les lits. Tu commences au pistolet : achète armes, armure, grenades, soin et munitions chez le marchand de ton île (${keyLabel.shop()} à côté de lui) ; tes achats sont perdus à ta mort, tes pièces restent.${myCls === 'trapper' ? ` Le piégeur n’y est pas permis : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.` : ''}`;
     } else if (mode.knife) {
       this.gearNote.textContent = `Corps à corps : couteau seulement, dans le pénitencier (arène imposée). ${keyLabel.fire()} : coup de couteau (portée ${fr(KNIFE.range)} m, ${fr(KNIFE.cooldown)} s entre deux coups) ; ${Math.ceil(100 / KNIFE.damage)} coups éliminent, un seul dans le dos. Pas de grenade ; les trousses de soin restent. Atouts de classe permis, sauf le piégeur (il n’a pas de couteau) : tu joueras ${getClass(effectiveClass(mode, 'trapper')).name}.`;
     } else if (mode.explosive) {

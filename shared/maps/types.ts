@@ -131,6 +131,10 @@ export interface BaseDef {
   spawn: SpawnPoint;
   /** Centre du lit (posé au sol) et orientation (lacet) de sa longueur. */
   bed: { pos: [number, number, number]; yaw: number };
+  /** Marchand de la base (pieds au sol) et orientation. */
+  merchant: { pos: [number, number, number]; yaw: number };
+  /** Forge de la base (centre, au sol) : les pièces s'y accumulent. */
+  forge: [number, number, number];
 }
 
 export interface PropDef {

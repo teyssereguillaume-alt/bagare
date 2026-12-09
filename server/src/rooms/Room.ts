@@ -20,6 +20,7 @@ import {
   type RoomStateDTO,
   type RoundEndReason,
   type ServerToClientEvents,
+  type ShopResult,
 } from '@shared/types/protocol';
 import { Arena, type DamageInfo, type HuntShotResult } from '../game/Arena';
 import { log } from '../logger';
@@ -729,15 +730,28 @@ export class Room {
   private onBedwarsDeath(victim: PlayerSlot, nowMs: number): void {
     const killer = this.lastKiller[victim] ?? null;
     this.lastKiller[victim] = null;
-    if (killer !== null && killer !== victim) this.scores[killer]!++;
-    if (this.arena.beds[victim]) {
+    const final = !this.arena.beds[victim];
+    if (killer !== null && killer !== victim) {
+      this.scores[killer]!++;
+      this.arena.rewardKill(killer, final);
+    }
+    if (!final) {
       this.respawnAt[victim] = nowMs + this.modeConfig.respawn * 1000 * this.timeScale;
     } else {
       this.eliminated[victim] = true;
+      this.arena.markOut(victim);
       this.respawnAt[victim] = 0;
       log.info(`Salle ${this.code} : joueur ${victim} éliminé (${this.scoreLine()})`);
     }
     if (!this.checkBedwarsWinner(nowMs)) this.broadcastState(nowMs);
+  }
+
+  /** Bedwars : achat chez le marchand (vérifié par l'arène). */
+  buy(slot: PlayerSlot, item: string): ShopResult {
+    if (!this.modeConfig.bedwars || (this.phase !== 'playing' && this.phase !== 'sudden')) return { ok: false, msg: 'Boutique fermée pour le moment' };
+    const res = this.arena.buy(slot, item);
+    if (res.ok) log.debug(`Salle ${this.code} : joueur ${slot} achète « ${item} »`);
+    return res;
   }
 
   /** Un lit est détruit : tout le monde est prévenu. */

@@ -442,6 +442,15 @@ export class AudioEngine {
     ], 'triangle', 0.3);
   }
 
+  /** Bedwars : pièces ramassées (tintement). */
+  coin(): void {
+    const out = this.spatial(null, 0.45);
+    if (!out) return;
+    const t = this.ctx!.currentTime;
+    this.tone(out, t, 0.08, 'square', 1568, 1568, 0.18);
+    this.tone(out, t + 0.07, 0.16, 'square', 2093, 2093, 0.18);
+  }
+
   /** Bedwars : un lit vole en éclats (craquement de bois + souffle). */
   bedBreak(pos: Vec3 | null): void {
     const out = this.spatial(pos, pos ? 1.2 : 0.8);

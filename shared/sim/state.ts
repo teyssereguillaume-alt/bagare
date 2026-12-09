@@ -35,8 +35,18 @@ export interface SimState {
   switchT: number;
   /** Arme imposée par le mode de jeu (-1 : choix libre). */
   lockedWeapon: number;
+  /** Armes possédées (bit i : WEAPONS[i]) ; toutes, sauf en Bedwars (achetées au marchand). */
+  owned: number;
   /** Posture imposée par le mode (STANCE : 0 libre, 1 chasseur, 2 à quatre pattes). */
   stance: number;
+}
+
+/** Toutes les armes possédées. */
+export const ALL_WEAPONS = (1 << WEAPONS.length) - 1;
+
+/** L'arme `i` est-elle possédée ? */
+export function ownsWeapon(s: SimState, i: number): boolean {
+  return (s.owned & (1 << i)) !== 0;
 }
 
 export function createSimState(x: number, y: number, z: number, yaw: number): SimState {
@@ -63,6 +73,7 @@ export function createSimState(x: number, y: number, z: number, yaw: number): Si
     reload: 0,
     switchT: 0,
     lockedWeapon: -1,
+    owned: ALL_WEAPONS,
     stance: 0,
   };
 }

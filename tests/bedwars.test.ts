@@ -3,9 +3,13 @@
  * joueur, destruction en maintenant F 2 s, réapparition tant que le lit est
  * debout, élimination définitive ensuite, chute dans le vide créditée au
  * dernier attaquant, destruction de tous les lits à la fin du temps.
+ * Étape 2 : pièces (forges, forge centrale, récompenses), marchand et boutique,
+ * armure, achats perdus à la mort.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BEDWARS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
+import { BEDWARS, ECONOMY, SHOP_ITEMS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
+import { DEFAULT_CLASS, effectiveClass } from '@shared/constants/classes';
+import { WEAPONS } from '@shared/constants/weapons';
 import { CENTER_TO_FEET, EYE_HEIGHT, SIM_DT } from '@shared/constants/game';
 import { getMode } from '@shared/constants/modes';
 import { MAPS, getMap } from '@shared/maps';
@@ -340,5 +344,175 @@ describe('Bedwars : lits et réapparitions', () => {
     t.room.removeMember(1, t.now, 'leave');
     expect(t.room.phase).toBe('matchEnd');
     expect(t.room.matchWinner).toBe(0);
+  });
+});
+
+describe('Bedwars : pièces et boutique', () => {
+  /** Place un joueur à côté du marchand de sa base. */
+  const atMerchant = (t: ReturnType<typeof setup>, slot: PlayerSlot) => {
+    const def = SKY_ISLANDS.bases![t.arena().bases[slot]!]!;
+    const m = def.merchant.pos;
+    const phi = Math.atan2(m[0], m[2]);
+    // 1,5 m plus loin du centre que le comptoir (côté lit).
+    t.place(slot, m[0] + Math.sin(phi) * 1.5, m[2] + Math.cos(phi) * 1.5);
+  };
+  const forgeOf = (t: ReturnType<typeof setup>, slot: PlayerSlot) => SKY_ISLANDS.bases![t.arena().bases[slot]!]!.forge;
+
+  it('catalogue : 8 articles, prix positifs, armes débloquées valides', () => {
+    expect(SHOP_ITEMS).toHaveLength(8);
+    for (const i of SHOP_ITEMS) {
+      expect(i.price).toBeGreaterThan(0);
+      expect(i.weapon).toBeLessThan(WEAPONS.length);
+    }
+    expect(SHOP_ITEMS.filter((i) => i.weapon >= 0).map((i) => i.weapon)).toEqual([1, 2, 3, 4]);
+    // Le piégeur (sans arme) n'est pas permis : il ne pourrait rien acheter.
+    expect(effectiveClass(getMode('bedwars'), 'trapper')).toBe(DEFAULT_CLASS);
+    // Marchand et forge sur chaque île, au sol.
+    const world = new PhysicsWorld(SKY_ISLANDS);
+    for (const b of SKY_ISLANDS.bases!) {
+      expect(world.raycast([b.forge[0], 1, b.forge[2]], [0, -1, 0], 2)).not.toBeNull();
+      expect(Math.hypot(b.merchant.pos[0] - b.spawn.pos[0], b.merchant.pos[2] - b.spawn.pos[2])).toBeLessThan(7);
+    }
+    world.dispose();
+  });
+
+  it('départ : pistolet seul (les autres armes refusées), ni grenade, ni armure, ni pièce', () => {
+    const t = setup();
+    const p = t.arena().players[0];
+    expect(p.sim.owned).toBe(1);
+    expect(p.sim.weapon).toBe(0);
+    expect([p.grenades, p.armor, p.coins]).toEqual([0, 0, 0]);
+    t.tick([{ w: 1 }]);
+    t.tick([{ w: 3 }]);
+    expect(p.sim.weapon).toBe(0);
+    // Pas de grenade qui revient avec le temps.
+    t.until(() => false, 2, [{}]);
+    expect(p.grenades).toBe(0);
+  });
+
+  it('forge de base : une pièce toutes les 3 s jusqu’à 20 ; n’importe qui la vide en marchant dessus', () => {
+    const t = setup();
+    const a = t.arena();
+    const base0 = a.bases[0]!;
+    t.until(() => false, ECONOMY.forgeEvery * TIME_SCALE * 3.5);
+    expect(a.forges[base0]).toBe(3);
+    t.until(() => false, ECONOMY.forgeEvery * ECONOMY.forgeMax * TIME_SCALE + 0.5);
+    expect(a.forges[base0]).toBe(ECONOMY.forgeMax);
+    // Bob pille la forge d'Alice.
+    const f = forgeOf(t, 0);
+    t.place(1, f[0], f[2]);
+    t.tick();
+    expect(a.players[1].coins).toBe(ECONOMY.forgeMax);
+    expect(a.forges[base0]).toBe(0);
+    // Les bases inoccupées ne produisent rien.
+    expect(a.forges.filter((_, i) => i !== base0 && i !== a.bases[1]).every((v) => v === 0)).toBe(true);
+  });
+
+  it('forge centrale : une pièce par seconde au pied du rocher', () => {
+    const t = setup();
+    const a = t.arena();
+    t.place(0, 2.6, 2.6);
+    t.until(() => false, ECONOMY.centerEvery * TIME_SCALE * 5.5, [{}]);
+    expect(a.players[0].coins).toBe(5);
+    // À l'écart du centre : plus rien.
+    t.place(0, 0, 7);
+    t.until(() => false, ECONOMY.centerEvery * TIME_SCALE * 3, [{}]);
+    expect(a.players[0].coins).toBe(5);
+  });
+
+  it('achat : près du marchand seulement, avec assez de pièces ; arme débloquée puis utilisable', () => {
+    const t = setup();
+    const a = t.arena();
+    const p = a.players[0];
+    expect(t.room.buy(0, 'rifle')).toEqual({ ok: false, msg: 'Trop loin du marchand' });
+    atMerchant(t, 0);
+    t.tick();
+    expect(t.snaps[0]!.bw!.m).toBe(1);
+    expect(t.room.buy(0, 'rifle')).toEqual({ ok: false, msg: 'Il te manque 12 pièces' });
+    p.coins = 30;
+    expect(t.room.buy(0, 'rifle')).toEqual({ ok: true, coins: 18 });
+    expect(p.sim.owned).toBe(0b11);
+    expect(t.room.buy(0, 'rifle')).toMatchObject({ ok: false, msg: 'Tu as déjà cette arme' });
+    expect(t.room.buy(0, 'nimporte')).toMatchObject({ ok: false });
+    t.tick([{ w: 1 }]);
+    expect(p.sim.weapon).toBe(1);
+    // Le marchand d'un autre ne vend rien : Alice chez Bob.
+    const def = SKY_ISLANDS.bases![a.bases[1]!]!;
+    t.place(0, def.merchant.pos[0] * 1.05, def.merchant.pos[2] * 1.05);
+    t.tick();
+    expect(t.room.buy(0, 'armor')).toEqual({ ok: false, msg: 'Trop loin du marchand' });
+    expect(t.snaps[0]!.bw!.c).toBe(18);
+  });
+
+  it('armure, grenades, soin, munitions : bornés, et l’armure encaisse avant la vie', () => {
+    const t = setup();
+    const a = t.arena();
+    const p = a.players[0];
+    atMerchant(t, 0);
+    t.tick();
+    p.coins = 200;
+    expect(t.room.buy(0, 'armor').ok).toBe(true);
+    expect(t.room.buy(0, 'armor').ok).toBe(true);
+    expect(p.armor).toBe(100);
+    t.tick();
+    expect(t.snaps[0]!.bw!.ar).toBe(100);
+    expect(t.room.buy(0, 'armor')).toMatchObject({ ok: false, msg: 'Armure déjà au maximum' });
+    for (let i = 0; i < 3; i++) expect(t.room.buy(0, 'grenade').ok).toBe(true);
+    expect(p.grenades).toBe(3);
+    expect(t.room.buy(0, 'grenade').ok).toBe(false);
+    expect(t.room.buy(0, 'heal')).toMatchObject({ ok: false, msg: 'Ta vie est déjà pleine' });
+    expect(t.room.buy(0, 'ammo')).toMatchObject({ ok: false, msg: 'Tes réserves sont pleines' });
+    // 130 dégâts : 100 pour l'armure, 30 pour la vie.
+    t.hurt(0, 1, 70);
+    expect([p.armor, p.hp]).toEqual([30, 100]);
+    t.hurt(0, 1, 60);
+    expect([p.armor, p.hp]).toEqual([0, 70]);
+    expect(t.room.buy(0, 'heal').ok).toBe(true);
+    expect(p.hp).toBe(100);
+    p.sim.reserve[0] = 0;
+    expect(t.room.buy(0, 'ammo').ok).toBe(true);
+    expect(p.sim.reserve[0]).toBe(WEAPONS[0]!.reserve);
+    expect(p.coins).toBe(200 - 2 * 10 - 3 * 6 - 5 - 4);
+  });
+
+  it('récompenses (élimination, lit, élimination définitive) ; achats perdus à la mort, pièces gardées', () => {
+    const t = setup();
+    const a = t.arena();
+    const [alice, bob] = a.players;
+    atMerchant(t, 1);
+    t.tick();
+    bob.coins = 40;
+    expect(t.room.buy(1, 'shotgun').ok).toBe(true);
+    expect(t.room.buy(1, 'armor').ok).toBe(true);
+    expect(t.room.buy(1, 'grenade').ok).toBe(true);
+    // Alice élimine Bob (lit debout) : +4.
+    t.hurt(1, 0, 200);
+    t.tick();
+    expect(alice.coins).toBe(ECONOMY.kill);
+    expect(t.until(() => bob.sim.alive, BEDWARS.respawn * TIME_SCALE + 1)).toBe(true);
+    expect([bob.sim.owned, bob.sim.weapon, bob.armor, bob.grenades, bob.coins]).toEqual([1, 0, 0, 0, 40 - 14 - 10 - 6]);
+    // Elle détruit son lit (+12), puis l'élimine pour de bon (+8).
+    a.destroyBed(1, 0);
+    expect(alice.coins).toBe(ECONOMY.kill + ECONOMY.bed);
+    t.hurt(1, 0, 200);
+    t.tick();
+    expect(alice.coins).toBe(ECONOMY.kill + ECONOMY.bed + ECONOMY.finalKill);
+    expect(t.room.phase).toBe('matchEnd');
+    // Plus de partie : boutique fermée.
+    expect(t.room.buy(0, 'heal')).toMatchObject({ ok: false, msg: 'Boutique fermée pour le moment' });
+  });
+
+  it('la forge d’un joueur éliminé ne produit plus', () => {
+    const t = setup(3);
+    const a = t.arena();
+    a.destroyBed(2, 0);
+    t.hurt(2, 0, 200);
+    t.tick();
+    expect(t.room.eliminated[2]).toBe(true);
+    const b2 = a.bases[2]!;
+    a.forges[b2] = 0;
+    t.until(() => false, ECONOMY.forgeEvery * TIME_SCALE * 4);
+    expect(a.forges[b2]).toBe(0);
+    expect(a.forges[a.bases[0]!]).toBeGreaterThan(0);
   });
 });

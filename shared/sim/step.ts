@@ -175,7 +175,8 @@ export function stepPlayer(s: SimState, input: InputCmd, mover: Mover, dt: numbe
   if (active && !unarmed) {
     // Arme imposée par le mode (course aux armes, duel de snipers) : le choix du joueur est ignoré.
     const wanted = s.lockedWeapon >= 0 ? s.lockedWeapon : input.w | 0;
-    if (wanted >= 0 && wanted < WEAPON_COUNT && wanted !== s.weapon) {
+    // Bedwars : seulement les armes achetées.
+    if (wanted >= 0 && wanted < WEAPON_COUNT && wanted !== s.weapon && (s.owned & (1 << wanted)) !== 0) {
       s.weapon = wanted;
       s.switchT = WEAPONS[wanted]!.switchTime;
       s.reload = 0;

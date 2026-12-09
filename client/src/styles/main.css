@@ -2321,9 +2321,18 @@ html.touch .hud {
 }
 
 /* HUD réorganisé autour des commandes tactiles. */
-.hud.touch .hud-gear,
-.hud.touch .click-to-play {
+.hud.touch .click-to-play,
+.hud.touch .gear-chip.ability,
+.hud.touch .gear-chip.grenade {
   display: none;
+}
+/* Téléphone : seule la bourse (Bedwars) reste dans ce bloc, sous la vie. */
+.hud.touch .hud-gear {
+  left: calc(env(safe-area-inset-left, 0px) + 10px);
+  top: 104px;
+  bottom: auto;
+  transform: scale(0.7);
+  transform-origin: top left;
 }
 .hud.touch .hud-health {
   left: calc(env(safe-area-inset-left, 0px) + 10px);
@@ -2612,4 +2621,258 @@ html.touch .hud {
   width: 120px;
   height: 9px;
   border-width: 2px;
+}
+
+/* ---------------------------------------------------------------- Bedwars : pièces, armure, boutique */
+.gear-chip.coins {
+  font-family: var(--font-title);
+  font-size: 24px;
+  gap: 6px;
+  padding: 4px 14px 4px 10px;
+  background: #fff3c4;
+}
+.gear-chip.coins .co-icon {
+  font-size: 22px;
+}
+.gear-chip.coins.gain {
+  animation: coin-pop 0.35s;
+}
+@keyframes coin-pop {
+  40% {
+    transform: scale(1.18);
+    background: #ffd23f;
+  }
+}
+.armor-row {
+  position: absolute;
+  left: 70px;
+  bottom: -18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 2px 0 var(--ink);
+}
+.armor-row .ar-icon {
+  font-size: 16px;
+}
+.armor-row .ar-bar {
+  width: 160px;
+  height: 11px;
+  border: 3px solid var(--ink);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.5);
+  overflow: hidden;
+}
+.armor-row .ar-fill {
+  height: 100%;
+  background: linear-gradient(#8ecbff, #3a86ff);
+  transform-origin: left;
+}
+.wslot.locked {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+.wslot.locked::after {
+  content: '🔒';
+  position: absolute;
+  right: -7px;
+  bottom: -8px;
+  font-size: 13px;
+}
+.use-prompt.nobar .use-bar {
+  display: none;
+}
+.t-btn.use.shop {
+  background: #ffd23f;
+}
+
+.shop {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
+  padding: 14px 16px 12px;
+  border: 4px solid var(--ink);
+  border-radius: var(--radius);
+  background: rgba(255, 250, 240, 0.96);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  pointer-events: auto;
+  touch-action: manipulation;
+  z-index: 30;
+}
+.shop-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.shop-title {
+  font-family: var(--font-title);
+  font-size: 26px;
+  letter-spacing: 1px;
+  flex: 1;
+}
+.shop-wallet {
+  font-family: var(--font-title);
+  font-size: 24px;
+  padding: 2px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff3c4;
+}
+.shop-close {
+  width: 38px;
+  height: 38px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: #fff;
+  font-weight: 700;
+  font-size: 18px;
+  cursor: pointer;
+}
+.shop-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.shop-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 8px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 3px 0 var(--ink);
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.shop-item kbd {
+  flex: none;
+}
+.shop-icon {
+  font-size: 24px;
+  flex: none;
+}
+.shop-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.shop-name {
+  font-family: var(--font-title);
+  font-size: 16px;
+  letter-spacing: 0.5px;
+}
+.shop-desc {
+  font-size: 11px;
+  opacity: 0.75;
+  line-height: 1.2;
+}
+.shop-price {
+  font-family: var(--font-title);
+  font-size: 17px;
+  flex: none;
+}
+.shop-state {
+  position: absolute;
+  right: 6px;
+  top: -9px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: #fff;
+}
+.shop-state:empty {
+  display: none;
+}
+.shop-item.blocked {
+  opacity: 0.55;
+}
+.shop-item.poor .shop-price {
+  color: var(--danger);
+}
+.shop-item.bought {
+  animation: shop-ok 0.45s;
+}
+.shop-item.refused {
+  animation: shake 0.3s;
+}
+@keyframes shop-ok {
+  30% {
+    background: #c9f7b5;
+    transform: scale(1.04);
+  }
+}
+.shop-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+.hud.touch .shop {
+  top: 46%;
+  width: min(620px, calc(100vw - 260px));
+  padding: 8px 10px;
+  max-height: calc(100% - 80px);
+}
+.hud.touch .shop-title {
+  font-size: 18px;
+}
+.hud.touch .shop-head {
+  margin-bottom: 6px;
+}
+.hud.touch .shop-wallet {
+  font-size: 18px;
+}
+.hud.touch .shop-close {
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
+}
+.hud.touch .shop-list {
+  gap: 7px 8px;
+}
+.hud.touch .shop-item {
+  padding: 3px 8px 3px 6px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+.hud.touch .shop-icon {
+  font-size: 18px;
+}
+.hud.touch .shop-name {
+  font-size: 13px;
+}
+.hud.touch .shop-price {
+  font-size: 14px;
+}
+.hud.touch .shop-hint {
+  margin-top: 6px;
+  font-size: 10px;
+}
+.hud.touch .shop-item kbd {
+  display: none;
+}
+.hud.touch .shop-desc {
+  display: none;
+}
+.hud .shop,
+.hud .shop * {
+  pointer-events: auto;
+}
+.hud .shop-desc,
+.hud .shop-state,
+.hud .shop-hint {
+  pointer-events: none;
 }

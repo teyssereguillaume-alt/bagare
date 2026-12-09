@@ -3,7 +3,7 @@
  * projectiles, grenades, atouts de classe, trousses de soin, dégâts.
  * Ne gère pas les manches (voir rooms/Room.ts).
  */
-import { BEDWARS, VOID_WEAPON, baseLayout } from '@shared/constants/bedwars';
+import { BEDWARS, BEDWARS_START_WEAPONS, ECONOMY, VOID_WEAPON, baseLayout, shopItem } from '@shared/constants/bedwars';
 import { ARMOR_DAMAGE_FACTOR, RADAR_STEP_DISTANCE, classIndex, getClass } from '@shared/constants/classes';
 import {
   CENTER_TO_FEET,
@@ -27,7 +27,7 @@ import { createHuntWalls, type HuntHole, type HuntWall } from '@shared/sim/huntW
 import { disguisesFor, rayDisguise, type DisguiseDef } from '@shared/sim/disguise';
 import { resolveMelee, type MeleeTarget } from '@shared/sim/melee';
 import { PhysicsWorld } from '@shared/sim/physicsWorld';
-import { refillAmmo } from '@shared/sim/state';
+import { ownsWeapon, refillAmmo } from '@shared/sim/state';
 import { aimDirection, stepPlayer } from '@shared/sim/step';
 import {
   KEY,
@@ -223,6 +223,9 @@ export class Arena {
   /** Bedwars : base de chaque emplacement (-1 : aucune) et lit encore debout. */
   bases: number[] = SLOTS.map(() => -1);
   beds: boolean[] = SLOTS.map(() => false);
+  /** Bedwars : pièces en attente dans la forge de chaque base, et temps accumulé vers la prochaine. */
+  forges: number[] = [];
+  private forgeT: number[] = [];
 
   constructor(
     readonly map: MapDef,
@@ -303,6 +306,14 @@ export class Arena {
     this.bases = SLOTS.map(() => -1);
     this.beds = SLOTS.map(() => false);
     const all = this.map.bases ?? [];
+    this.forges = all.map(() => 0);
+    this.forgeT = all.map(() => 0);
+    for (const p of this.players) {
+      p.coins = ECONOMY.start;
+      p.armor = 0;
+      p.centerT = 0;
+      p.out = false;
+    }
     if (!this.mode.bedwars || all.length === 0) return;
     const live = this.inGame;
     const layout = baseLayout(Math.min(live.length, all.length));
@@ -386,6 +397,7 @@ export class Arena {
   destroyBed(owner: PlayerSlot, by: PlayerSlot | null): void {
     if (!this.beds[owner]) return;
     this.beds[owner] = false;
+    if (by !== null) this.players[by]!.coins += ECONOMY.bed;
     for (const p of this.inGame) if (p.breakTarget === owner) {
       p.breakTarget = -1;
       p.breakT = 0;
@@ -398,6 +410,121 @@ export class Arena {
     for (const p of this.inGame) if (this.beds[p.slot]) this.destroyBed(p.slot, null);
   }
 
+  /** Bedwars : le joueur est éliminé (sa forge cesse de produire). */
+  markOut(slot: PlayerSlot): void {
+    this.players[slot]!.out = true;
+  }
+
+  /** Bedwars : récompense d'une élimination (définitive ou non). */
+  rewardKill(killer: PlayerSlot, final: boolean): void {
+    if (!this.mode.bedwars) return;
+    this.players[killer]!.coins += final ? ECONOMY.finalKill : ECONOMY.kill;
+  }
+
+  /** Bedwars : équipement de départ (début de partie, chaque réapparition) : pistolet seul, ni grenade ni armure. */
+  private bedwarsKit(p: ServerPlayer): void {
+    p.sim.owned = BEDWARS_START_WEAPONS;
+    p.sim.weapon = 0;
+    p.grenades = 0;
+    p.grenadeCd = 0;
+    p.armor = 0;
+  }
+
+  /**
+   * Bedwars : production des forges (bases des joueurs encore en jeu),
+   * ramassage en marchant dessus (n'importe quel joueur, même un pillard),
+   * revenu de la forge centrale pour qui reste au pied du rocher.
+   */
+  private updateEconomy(dt: number): void {
+    const defs = this.map.bases;
+    if (!this.mode.bedwars || !defs || !this.damageEnabled) return;
+    const every = (sec: number) => sec * this.timeScale;
+    for (const p of this.inGame) {
+      const b = this.bases[p.slot]!;
+      if (b < 0 || p.out) continue;
+      if (this.forges[b]! >= ECONOMY.forgeMax) {
+        this.forgeT[b] = 0;
+        continue;
+      }
+      this.forgeT[b] = this.forgeT[b]! + dt;
+      while (this.forgeT[b]! >= every(ECONOMY.forgeEvery) && this.forges[b]! < ECONOMY.forgeMax) {
+        this.forgeT[b] = this.forgeT[b]! - every(ECONOMY.forgeEvery);
+        this.forges[b] = this.forges[b]! + 1;
+      }
+    }
+    for (const p of this.inGame) {
+      const s = p.sim;
+      if (!s.alive) {
+        p.centerT = 0;
+        continue;
+      }
+      const feet = s.y - CENTER_TO_FEET;
+      defs.forEach((d, i) => {
+        if (this.forges[i]! <= 0) return;
+        if (Math.hypot(s.x - d.forge[0], s.z - d.forge[2]) > ECONOMY.forgeRadius || Math.abs(feet - d.forge[1]) > 1.5) return;
+        p.coins += this.forges[i]!;
+        this.forges[i] = 0;
+      });
+      if (Math.hypot(s.x, s.z) <= ECONOMY.centerRadius && Math.abs(feet) < 1.5) {
+        p.centerT += dt;
+        while (p.centerT >= every(ECONOMY.centerEvery)) {
+          p.centerT -= every(ECONOMY.centerEvery);
+          p.coins++;
+        }
+      } else p.centerT = 0;
+    }
+  }
+
+  /** Le joueur est-il assez près du marchand de sa base pour acheter ? */
+  nearMerchant(p: ServerPlayer): boolean {
+    const b = this.bases[p.slot]!;
+    const def = b >= 0 ? this.map.bases?.[b] : undefined;
+    if (!def || !p.sim.alive) return false;
+    const m = def.merchant.pos;
+    return Math.hypot(p.sim.x - m[0], p.sim.z - m[2]) <= ECONOMY.merchantRange && Math.abs(p.sim.y - CENTER_TO_FEET - m[1]) < 1.5;
+  }
+
+  /**
+   * Bedwars : achat chez le marchand. Vérifié par le serveur : partie en
+   * cours, joueur vivant à côté du marchand de sa base, pièces suffisantes,
+   * achat utile (arme pas déjà possédée, armure, grenades ou vie pas au maximum).
+   */
+  buy(slot: PlayerSlot, itemId: string): { ok: true; coins: number } | { ok: false; msg: string } {
+    const p = this.players[slot]!;
+    const item = shopItem(itemId);
+    if (!this.mode.bedwars || !item) return { ok: false, msg: 'Article inconnu' };
+    if (!p.active || !p.sim.alive || !this.damageEnabled) return { ok: false, msg: 'Boutique fermée pour le moment' };
+    if (!this.nearMerchant(p)) return { ok: false, msg: 'Trop loin du marchand' };
+    const lack = item.price - p.coins;
+    if (lack > 0) return { ok: false, msg: `Il te manque ${lack} pièce${lack > 1 ? 's' : ''}` };
+    const s = p.sim;
+    if (item.weapon >= 0) {
+      if (ownsWeapon(s, item.weapon)) return { ok: false, msg: 'Tu as déjà cette arme' };
+      s.owned |= 1 << item.weapon;
+      const w = WEAPONS[item.weapon]!;
+      s.mag[item.weapon] = w.magSize;
+      s.reserve[item.weapon] = w.reserve;
+    } else if (item.id === 'armor') {
+      if (p.armor >= ECONOMY.armorMax) return { ok: false, msg: 'Armure déjà au maximum' };
+      p.armor = Math.min(ECONOMY.armorMax, p.armor + 50);
+    } else if (item.id === 'grenade') {
+      if (p.grenades >= ECONOMY.grenadeMax) return { ok: false, msg: `${ECONOMY.grenadeMax} grenades au plus` };
+      p.grenades++;
+    } else if (item.id === 'heal') {
+      if (p.hp >= MAX_HEALTH) return { ok: false, msg: 'Ta vie est déjà pleine' };
+      p.hp = MAX_HEALTH;
+    } else if (item.id === 'ammo') {
+      const missing = WEAPONS.some((w, i) => ownsWeapon(s, i) && s.reserve[i]! < w.reserve);
+      if (!missing) return { ok: false, msg: 'Tes réserves sont pleines' };
+      WEAPONS.forEach((w, i) => {
+        if (ownsWeapon(s, i)) s.reserve[i] = Math.max(s.reserve[i]!, w.reserve);
+      });
+    }
+    p.coins -= item.price;
+    return { ok: true, coins: p.coins };
+  }
+
+
   private bedwarsSnap(forSlot: PlayerSlot | null): BedwarsSnap | undefined {
     if (!this.mode.bedwars) return undefined;
     const me = forSlot === null ? null : this.players[forSlot]!;
@@ -408,6 +535,10 @@ export class Arena {
       a: this.beds.map((v) => (v ? 1 : 0)),
       p: Math.round(progress * 100) / 100,
       t: target,
+      c: me ? me.coins : 0,
+      ar: me ? me.armor : 0,
+      f: this.forges.slice(),
+      m: me && me.active ? (this.nearMerchant(me) ? 1 : 0) : 0,
     };
   }
 
@@ -767,6 +898,7 @@ export class Arena {
       p.breakTarget = -1;
       p.breakT = 0;
       p.lastHitBy = null;
+      if (this.mode.bedwars) this.bedwarsKit(p);
     });
     this.projectiles = [];
     this.grenades = [];
@@ -863,6 +995,8 @@ export class Arena {
     s.grounded = false;
     refillAmmo(s);
     s.weapon = s.lockedWeapon >= 0 ? s.lockedWeapon : 1;
+    // Bedwars : les achats (armes, grenades, armure) sont perdus à la mort ; les pièces restent.
+    if (this.mode.bedwars) this.bedwarsKit(p);
     p.hp = MAX_HEALTH;
     p.ghost = null;
     p.abilityT = 0;
@@ -955,6 +1089,7 @@ export class Arena {
     this.updateAbilities(dt);
     this.updateMedkits();
     this.updateBeds(dt);
+    this.updateEconomy(dt);
 
     const dead: PlayerSlot[] = [];
     for (const p of live) {
@@ -1081,7 +1216,7 @@ export class Arena {
       }
       if (p.mineCd > 0) p.mineCd = Math.max(0, p.mineCd - dt);
       // Recharge des grenades : une de plus toutes les 20 s (même mort).
-      if (p.grenadeCd > 0) {
+      if (p.grenadeCd > 0 && !this.mode.bedwars) {
         p.grenadeCd -= dt;
         if (p.grenadeCd <= 0) {
           p.grenades = Math.min(GRENADE.max, p.grenades + 1);
@@ -1222,14 +1357,21 @@ export class Arena {
     const victim = this.players[info.victim]!;
     if (!this.damageEnabled || !victim.sim.alive || victim.hp <= 0) return;
     const armored = victim.cls === 'action' && victim.abilityT > 0;
-    let dmg: number;
+    let raw: number;
     if (armored) {
       // Blindage : dégâts réduits, y compris en mort subite (pas d'élimination en un coup).
-      dmg = Math.min(victim.hp, Math.max(1, Math.round(info.damage * ARMOR_DAMAGE_FACTOR)));
+      raw = Math.max(1, Math.round(info.damage * ARMOR_DAMAGE_FACTOR));
     } else {
-      dmg = this.oneHitKill ? victim.hp : Math.min(victim.hp, info.damage);
+      raw = this.oneHitKill ? victim.hp + victim.armor : info.damage;
     }
-    if (dmg <= 0) return;
+    // Bedwars : l'armure achetée encaisse les dégâts avant la vie.
+    let absorbed = 0;
+    if (victim.armor > 0 && raw > 0) {
+      absorbed = Math.min(victim.armor, raw);
+      victim.armor -= absorbed;
+    }
+    const dmg = Math.min(victim.hp, raw - absorbed);
+    if (dmg <= 0 && absorbed <= 0) return;
     victim.hp -= dmg;
     // Bedwars : être touché interrompt la destruction d'un lit ; on retient l'auteur (chute dans le vide).
     victim.breakTarget = -1;
@@ -1238,7 +1380,7 @@ export class Arena {
       victim.lastHitBy = info.attacker;
       victim.lastHitAt = this.now;
     }
-    this.events.damage({ ...info, damage: dmg, armored }, victim.hp <= 0);
+    this.events.damage({ ...info, damage: dmg + absorbed, armored: armored || absorbed > 0 }, victim.hp <= 0);
   }
 
   // ------------------------------------------------------------------ Roquettes
@@ -1310,7 +1452,8 @@ export class Arena {
     }
     if (p.grenades <= 0) return;
     p.grenades--;
-    if (p.grenadeCd <= 0) p.grenadeCd = GRENADE.cooldown;
+    // Bedwars : les grenades s'achètent, pas de recharge.
+    if (p.grenadeCd <= 0 && !this.mode.bedwars) p.grenadeCd = GRENADE.cooldown;
     this.launchGrenade(p, false);
   }
 

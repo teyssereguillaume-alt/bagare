@@ -64,11 +64,18 @@ for (const phi of ANGLES) {
   boxes.push(box('invisible', [tree[0], 1.5, tree[2]], [0.6, 3, 0.6]));
   props.push({ type: 'tree', pos: tree, rotY: phi, scale: 1.1 });
 
+  // Marchand (comptoir solide) à l'avant de l'île, tourné vers le lit ; forge au sol, à côté.
+  const merchant = round3(at(BASE_RADIUS - 3.4, phi, -4.2, 0));
+  boxes.push(box('invisible', [merchant[0], 1, merchant[2]], [1.1, 2, 1.1]));
+  const forge = round3(at(BASE_RADIUS + 0.6, phi, 3, 0));
+
   const sp = round3(at(BASE_RADIUS - 1.5, phi, 0, 1.0));
   bases.push({
     // Face au centre de l'arène.
     spawn: { pos: sp, yaw: Math.round(phi * 1000) / 1000 },
     bed: { pos: round3(at(BASE_RADIUS + 2.4, phi, 0, BED_H / 2)), yaw: Math.round((phi + Math.PI / 2) * 1000) / 1000 },
+    merchant: { pos: merchant, yaw: Math.round((phi + Math.PI) * 1000) / 1000 },
+    forge,
   });
 }
 

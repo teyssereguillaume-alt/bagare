@@ -30,5 +30,7 @@ export const keyLabel = {
   fire: () => (touch ? 'Bouton 🔪' : 'Clic gauche'),
   /** Bedwars : détruire un lit (maintenu). */
   use: () => (touch ? '🛏️ LIT' : 'F'),
+  /** Bedwars : ouvrir la boutique à côté du marchand. */
+  shop: () => (touch ? 'bouton 🛒 BOUTIQUE' : 'touche F'),
   resume: () => (touch ? 'Touche l’écran pour reprendre' : 'Clique pour reprendre le contrôle'),
 };

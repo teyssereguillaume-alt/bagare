@@ -1,5 +1,5 @@
-// Test navigateur du mode « Bedwars » (étape 1 : îles, lits, réapparition,
-// élimination). Alice (ordinateur) crée la salle, Bob la rejoint sur un
+// Test navigateur du mode « Bedwars » (étapes 1 et 2 : îles, lits,
+// réapparition, élimination ; pièces, forges, marchand et boutique). Alice (ordinateur) crée la salle, Bob la rejoint sur un
 // téléphone. Vérifie, sur un vrai serveur : Archipel grisé hors Bedwars, imposé
 // en Bedwars ; deux lits affichés ; réapparition tant que le lit est debout ;
 // lit adverse détruit en maintenant F (invite + jauge) ; bouton « 🛏️ LIT » sur
@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { startServer } from '../server/src/index';
 import { CENTER_TO_FEET } from '@shared/constants/game';
-import { BEDWARS } from '@shared/constants/bedwars';
+import { BEDWARS, ECONOMY } from '@shared/constants/bedwars';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -155,6 +155,127 @@ try {
     !!bDead && !!respawnMsg && !!back && nearOwn(pb, 1) && !room.eliminated[1],
     respawnMsg ?? '',
   );
+
+  // ------------------------------------------------------------ Étape 2 : pièces et boutique
+  const merchantOf = (slot: number) => (srv.game.rooms.get(code)!.debugArena as any).map.bases[arena.bases[slot]].merchant;
+  const atMerchant = (p: any, slot: number) => {
+    const m = merchantOf(slot).pos;
+    const phi = Math.atan2(m[0], m[2]);
+    Object.assign(p.sim, { x: m[0] + Math.sin(phi) * 1.5, y: CENTER_TO_FEET, z: m[2] + Math.cos(phi) * 1.5, vx: 0, vy: 0, vz: 0 });
+    // Regard vers le comptoir (vers le centre de l'arène).
+    return phi;
+  };
+  const slotsState = () =>
+    A.p.evaluate(() => Array.from(document.querySelectorAll('.weapon-slots .wslot')).map((e) => (e.classList.contains('locked') ? 'L' : e.classList.contains('active') ? 'A' : 'o')).join(''));
+  const start = await info(A);
+  const slots0 = await slotsState();
+  await A.p.keyboard.press('Digit2');
+  const lockedNotice = await until(async () => {
+    const t = await text(A, '.notice');
+    return t.includes('marchand') ? t : null;
+  }, 1500);
+  const coinChip = await visible(A, '.gear-chip.coins');
+  check(
+    'Départ : pistolet seul (armes 2 à 5 verrouillées 🔒, touche 2 refusée « à acheter chez le marchand »), bourse affichée',
+    start.owned === 1 && start.weapon === 0 && slots0 === 'ALLLL' && !!lockedNotice && coinChip && start.coins === ECONOMY.kill,
+    `${slots0} • ${lockedNotice ?? ''} • pièces ${start.coins} (élimination de Bob)`,
+  );
+
+  // Forge centrale : Alice au pied du rocher.
+  Object.assign(pa.sim, { x: 2.6, y: CENTER_TO_FEET, z: 2.6, vx: 0, vy: 0, vz: 0 });
+  const centerCoins = await until(async () => {
+    const i = await info(A);
+    return i.coins >= 2 ? i.coins : null;
+  }, 4000);
+  const chip = await text(A, '.gear-chip.coins');
+  check('Forge centrale : des pièces arrivent au pied du rocher (bourse du HUD à jour)', !!centerCoins && Number(chip.replace(/\D/g, '')) >= 2, `${centerCoins} pièces • « ${chip} »`);
+
+  // Forge de la base de Bob : pleine au bout d'un moment, visible chez Alice ; Alice la pille.
+  const bBase = arena.bases[1];
+  arena.forges[bBase] = 7;
+  const seen = await until(async () => ((await info(A)).forges?.[bBase] === 7 ? true : null), 2000);
+  const forge = (srv.game.rooms.get(code)!.debugArena as any).map.bases[bBase].forge;
+  const before = pa.coins;
+  Object.assign(pa.sim, { x: forge[0], y: CENTER_TO_FEET, z: forge[2], vx: 0, vy: 0, vz: 0 });
+  const stolen = await until(() => (arena.forges[bBase] === 0 && pa.coins >= before + 7 ? true : null), 2000);
+  check('Forge de Bob : pièces visibles sur l’île, Alice les pille en marchant dessus', !!seen && !!stolen, `${before} → ${pa.coins}`);
+
+  // Boutique d'Alice (clavier) : F ouvre, 1 achète la Tornade, 5 l'armure.
+  pa.coins = 40;
+  await look(A, -0.2, atMerchant(pa, 0));
+  const shopPrompt = await until(async () => {
+    const i = await info(A);
+    return i.usePrompt?.includes('boutique') ? i.usePrompt : null;
+  }, 3000);
+  await A.p.screenshot({ path: `${SHOTS}/99-bedwars-marchand.png` });
+  await A.p.keyboard.press('KeyF');
+  const opened = await until(async () => ((await visible(A, '.shop')) ? true : null), 2000);
+  await A.p.keyboard.press('Digit1');
+  const rifle = await until(async () => {
+    const i = await info(A);
+    return i.purchases === 1 && i.owned === 3 && i.weapon === 1 ? i : null;
+  }, 3000);
+  await A.p.keyboard.press('Digit5');
+  const armored = await until(async () => {
+    const i = await info(A);
+    return i.armor === 50 ? i : null;
+  }, 3000);
+  await sleep(300);
+  const shopRows = await A.p.evaluate(() => Array.from(document.querySelectorAll('.shop-item')).map((e) => `${(e as HTMLElement).dataset.item}:${e.querySelector('.shop-state')!.textContent}`));
+  await A.p.screenshot({ path: `${SHOTS}/100-bedwars-boutique.png` });
+  await A.p.keyboard.press('Digit1');
+  await sleep(400);
+  const again = await info(A);
+  check(
+    'Boutique au clavier : invite près du marchand, F ouvre ; 1 achète la Tornade (en main aussitôt), 5 l’armure ; la Tornade passe « POSSÉDÉ »',
+    !!shopPrompt && !!opened && !!rifle && !!armored && again.purchases === 2 && pa.coins === 40 - 12 - 10 && shopRows.includes('rifle:POSSÉDÉ') && (await visible(A, '.armor-row')),
+    `${shopPrompt} • pièces ${pa.coins} • ${shopRows.join(' ')}`,
+  );
+  await A.p.keyboard.press('KeyF');
+  const closed = await until(async () => ((await visible(A, '.shop')) ? null : true), 2000);
+  await A.p.keyboard.press('Digit3');
+  await sleep(300);
+  const wname = await text(A, '.weapon-name');
+  check('F referme la boutique ; ensuite les chiffres rechangent d’arme (3 : pas achetée, la Tornade reste)', !!closed && (await info(A)).weapon === 1 && wname === 'TORNADE', wname);
+
+  // Boutique de Bob (téléphone) : bouton 🛒 BOUTIQUE, toucher un article.
+  pb.coins = 10;
+  await look(B, -0.2, atMerchant(pb, 1));
+  const shopBtn = await until(async () => {
+    const lbl = await text(B, '.t-btn.use .t-lbl');
+    const off = await B.p.locator('.t-btn.use').evaluate((e: Element) => e.classList.contains('off'));
+    return !off && lbl === 'BOUTIQUE' ? lbl : null;
+  }, 3000);
+  await B.p.locator('.t-btn.use').tap();
+  const bOpen = await until(async () => ((await visible(B, '.shop')) ? true : null), 2000);
+  await B.p.locator('.shop-item[data-item="grenade"]').tap();
+  const bGren = await until(() => (pb.grenades === 1 ? true : null), 3000);
+  await sleep(300);
+  await B.p.screenshot({ path: `${SHOTS}/101-bedwars-boutique-mobile.png` });
+  // Trop cher : la Longue-vue (20) est refusée sans rien dépenser.
+  await B.p.locator('.shop-item[data-item="sniper"]').tap();
+  await sleep(400);
+  const bCoins = pb.coins;
+  // S'éloigner du marchand ferme la boutique (Bob retourne à son point d'apparition, hors des forges).
+  const bSpawn = (srv.game.rooms.get(code)!.debugArena as any).map.bases[arena.bases[1]].spawn.pos;
+  Object.assign(pb.sim, { x: bSpawn[0], y: CENTER_TO_FEET, z: bSpawn[2], vx: 0, vy: 0, vz: 0 });
+  const bClosed = await until(async () => ((await visible(B, '.shop')) ? null : true), 3000);
+  check(
+    'Téléphone : bouton « 🛒 BOUTIQUE » près du marchand, un appui ouvre ; toucher « Grenade » l’achète, la Longue-vue trop chère est refusée ; s’éloigner ferme',
+    !!shopBtn && !!bOpen && !!bGren && bCoins === 4 && !!bClosed,
+    `grenades ${pb.grenades}, pièces ${bCoins}`,
+  );
+
+  // Mort : achats perdus, pièces gardées (Alice tuée, lit debout).
+  const coinsBefore = pa.coins;
+  hurt(0, 1, 500);
+  await until(() => (!pa.sim.alive ? true : null), 2000);
+  await until(() => (pa.sim.alive ? true : null), (BEDWARS.respawn + 3) * 1000);
+  const after = await until(async () => {
+    const i = await info(A);
+    return i.owned === 1 && i.weapon === 0 ? i : null;
+  }, 3000);
+  check('Après une mort : retour au pistolet seul, armure perdue, pièces gardées (+4 pour Bob)', !!after && pa.armor === 0 && pa.coins === coinsBefore && pb.coins === bCoins + 4, `pièces Alice ${pa.coins}, Bob ${pb.coins}`);
 
   // ------------------------------------------------------------ Alice détruit le lit de Bob (F maintenu)
   const besideBed = (p: any, owner: number) => {

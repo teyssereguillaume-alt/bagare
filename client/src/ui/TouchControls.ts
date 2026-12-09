@@ -26,8 +26,11 @@ export interface TouchButtons {
   ability: { icon: string; label: string; ready: boolean; fill: number } | null;
   /** Grenade (ou flashbang) : nombre restant (null : illimité), ou null si absent. */
   grenade: { icon: string; count: number | null; ready: boolean; label?: string } | null;
-  /** Bedwars : bouton « LIT » (à maintenir) quand un lit adverse est à portée. */
-  use?: boolean;
+  /**
+   * Bedwars : bouton « LIT » (à maintenir) quand un lit adverse est à portée,
+   * ou « BOUTIQUE » (un appui ouvre ou ferme) à côté de son marchand.
+   */
+  use?: false | 'bed' | 'shop';
 }
 
 type Btn = 'fire' | 'aim' | 'jump' | 'reload' | 'ability' | 'grenade' | 'use';
@@ -55,6 +58,11 @@ export class TouchControls {
   private readonly firing = new Set<number>();
   /** Bedwars : doigts posés sur le bouton « LIT ». */
   private readonly using = new Set<number>();
+  /** Bedwars : rôle actuel du bouton (lit ou boutique) et appui sur « BOUTIQUE » en attente. */
+  private useMode: false | 'bed' | 'shop' = false;
+  private shopTap = false;
+  private useIcon!: HTMLSpanElement;
+  private useLabel!: HTMLSpanElement;
   private aimOn = false;
   private layoutKey = '';
   /** Nombre d'appuis (diagnostic des tests). */
@@ -81,7 +89,7 @@ export class TouchControls {
       reload: btn('reload', h('span', { class: 't-ico' }, '↻')),
       ability: btn('ability', this.abilityFill, this.abilityIcon, this.abilityLabel),
       grenade: btn('grenade', this.grenadeIcon, this.grenadeCount),
-      use: btn('use off', h('span', { class: 't-ico' }, '🛏️'), h('span', { class: 't-lbl' }, 'LIT')),
+      use: btn('use off', (this.useIcon = h('span', { class: 't-ico' }, '🛏️')), (this.useLabel = h('span', { class: 't-lbl' }, 'LIT'))),
     };
     const pause = h('div', { class: 't-btn pause', role: 'button', 'aria-label': 'Pause' }, h('span', { class: 't-ico' }, 'II'));
     this.el = h('div', { class: 'touch-ui hidden' }, this.moveZone, this.lookZone, this.stickBase, ...Object.values(this.buttons), pause);
@@ -118,6 +126,14 @@ export class TouchControls {
     // Bedwars : détruire un lit en gardant le doigt sur « LIT ».
     this.buttons.use.addEventListener('pointerdown', (e) => {
       if (this.buttons.use.classList.contains('off')) return;
+      if (this.useMode === 'shop') {
+        // Boutique : un simple appui (le jeu ouvre ou ferme le panneau).
+        e.preventDefault();
+        e.stopPropagation();
+        this.shopTap = true;
+        this.count('shop');
+        return;
+      }
       this.capture(this.buttons.use, e);
       e.stopPropagation();
       this.using.add(e.pointerId);
@@ -158,6 +174,13 @@ export class TouchControls {
     this.enabled = on;
     this.el.classList.toggle('hidden', !on);
     if (!on) this.reset();
+  }
+
+  /** Bedwars : appui sur « BOUTIQUE » depuis le dernier appel. */
+  consumeShopTap(): boolean {
+    const t = this.shopTap;
+    this.shopTap = false;
+    return t;
   }
 
   /** Relâche tout (pause, fin de match, perte de focus). */
@@ -202,7 +225,14 @@ export class TouchControls {
       this.sync();
     }
     this.buttons.use.classList.toggle('off', !b.use);
-    if (!b.use && this.using.size > 0) {
+    const mode = b.use || false;
+    if (mode !== this.useMode) {
+      this.useMode = mode;
+      this.useIcon.textContent = mode === 'shop' ? '🛒' : '🛏️';
+      this.useLabel.textContent = mode === 'shop' ? 'BOUTIQUE' : 'LIT';
+      this.buttons.use.classList.toggle('shop', mode === 'shop');
+    }
+    if (b.use !== 'bed' && this.using.size > 0) {
       this.using.clear();
       this.sync();
     }

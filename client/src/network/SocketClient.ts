@@ -6,7 +6,7 @@
 import type { ClassId } from '@shared/constants/classes';
 import type { ModeId } from '@shared/constants/modes';
 import { io, type Socket } from 'socket.io-client';
-import type { AckResult, ClientToServerEvents, InputCmd, RoomStateDTO, ServerToClientEvents } from '@shared/types/protocol';
+import type { AckResult, ClientToServerEvents, InputCmd, RoomStateDTO, ServerToClientEvents, ShopResult } from '@shared/types/protocol';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
@@ -64,6 +64,11 @@ export class SocketClient {
   private setStatus(s: ConnectionStatus): void {
     this.status = s;
     for (const fn of this.statusListeners) fn(s);
+  }
+
+  /** Bedwars : achat chez le marchand (réponse du serveur). */
+  buy(item: string): Promise<ShopResult> {
+    return this.ack<ShopResult>((cb) => this.socket.emit('shop:buy', { item }, cb), 4000).catch((e: Error): ShopResult => ({ ok: false, msg: e.message }));
   }
 
   private ack<T>(send: (cb: (res: T) => void) => void, timeoutMs = 6000): Promise<T> {

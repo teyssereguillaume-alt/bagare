@@ -46,6 +46,12 @@ export class ServerPlayer {
   /** Dernier adversaire qui a touché ce joueur et quand (heure serveur) : crédit d'une chute dans le vide. */
   lastHitBy: PlayerSlot | null = null;
   lastHitAt = 0;
+  /** Bedwars : pièces, armure (points qui encaissent les dégâts avant la vie) et temps passé dans la forge centrale. */
+  coins = 0;
+  armor = 0;
+  centerT = 0;
+  /** Bedwars : éliminé (plus de réapparition). */
+  out = false;
   /** Chasse : dernière position montrée à l'adversaire quand la proie était visible. */
   huntSeen: { x: number; y: number; z: number; yaw: number; pitch: number } | null = null;
 

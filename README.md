@@ -144,6 +144,7 @@ Le bouton **JOUER** propose les deux choix à la suite : créer une salle ou sai
 | Piégeur : poser une mine | Clic gauche ou G (mode Explosif : clic gauche seulement, G lance une grenade) |
 | Corps à corps : coup de couteau | Clic gauche (maintenu : un coup toutes les 0,5 s) |
 | Bedwars : détruire un lit adverse | **F** maintenu 2 s, à côté du lit |
+| Bedwars : boutique | **F** à côté de son marchand (ouvrir / fermer), puis **1 à 8** pour acheter |
 | Pause et libérer la souris | Échap |
 
 Les touches sont lues par **position physique** : ZQSD sur un clavier AZERTY
@@ -174,6 +175,7 @@ passage en plein écran (taille revérifiée à chaque image).
 | Atout de classe / grenade | Bouton **⚡** (en bas, près du tir) et bouton **💣** **en haut à droite**, loin du pouce pour éviter les lancers par mégarde (recharge affichée dessus) |
 | Cache-cache (joueur caché) | **🔄** change d'objet, **✨** lance la flashbang |
 | Bedwars : détruire un lit | Bouton **🛏️ LIT** (apparaît à côté d'un lit adverse ; le maintenir 2 s) |
+| Bedwars : boutique | Bouton **🛒 BOUTIQUE** à côté de son marchand, puis toucher l'article |
 | Spectateur (K.O. à 3 ou plus) | **⤒** : joueur suivant |
 | Pause | Bouton **II** en haut à gauche (changer d'application met aussi en pause) |
 
@@ -200,7 +202,7 @@ la qualité graphique est **basse** par défaut au premier lancement sur mobile.
 | **Base spatiale** | Station en orbite, étoiles, planète à anneaux | Réacteur central animé, laboratoire à toit accessible, passerelle le long de la coque, rampe de lancement |
 | **Arène désertique** | Canyon, mesas, oasis | Pyramide à gradins et obélisque, ruines, tour de guet, arche rocheuse |
 | **Pénitencier** | Intérieur sous plafond de béton, cour centrale à ciel ouvert | Mirador au milieu de la cour grillagée (panier de basket, banc de musculation), blocs de 5 cellules à barreaux surmontés d'une coursive, réfectoire, parloir, poste de garde |
-| **Archipel** (Bedwars seulement) | Îles d'herbe flottant au-dessus d'une mer de nuages | Six îles en hexagone autour d'une île centrale (rocher, caisses, trousses), chacune avec son lit, deux caisses et un arbre ; ponts de planches vers le centre |
+| **Archipel** (Bedwars seulement) | Îles d'herbe flottant au-dessus d'une mer de nuages | Six îles en hexagone autour d'une île centrale (rocher, caisses, trousses, forge centrale), chacune avec son lit, son marchand, sa forge, deux caisses et un arbre ; ponts de planches vers le centre |
 
 **Archipel** : réservé au mode Bedwars (grisé dans le salon pour les autres modes, et
 refusé par le serveur). Six îles de 12 × 11 m à 30 m du centre, une île centrale
@@ -391,7 +393,8 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
 
   Une vie par manche, comme le duel classique ; toutes les mines disparaissent à
   chaque nouvelle manche. Trousses de soin présentes.
-- **Bedwars** (étape 1 sur 4 : îles, lits, réapparition, élimination) : se joue
+- **Bedwars** (étapes 1 et 2 sur 4 : îles, lits, réapparition, élimination ;
+  pièces et boutique) : se joue
   **toujours dans l'Archipel**. Chaque joueur a son île et son **lit** (à sa couleur,
   repéré de loin par un faisceau lumineux) ; à 2 joueurs, les îles sont opposées,
   à 3 ou plus, réparties au mieux.
@@ -407,10 +410,35 @@ réglages sont centralisés dans `shared/constants/modes.ts`.
   - au bout de **7 min**, **tous les lits tombent** (« PLUS DE LITS ») ; la partie
     s'arrête au plus tard 3 min après (meilleur score parmi les survivants, puis
     dégâts) ;
-  - **le dernier joueur en jeu gagne**. Armes et classes habituelles, grenade et
-    trousses de soin (île centrale) comprises.
+  - **le dernier joueur en jeu gagne**. Classes habituelles (sauf le piégeur, sans
+    arme : il joue Action), trousses de soin sur l'île centrale.
+  - **Pièces 🪙** (bourse affichée à côté de la grenade) :
+    - la **forge** de chaque île occupée produit une pièce toutes les **3 s**
+      (20 au plus en attente) ; **n'importe qui** la vide en marchant dessus : il
+      faut passer chez soi, et on peut piller les autres ;
+    - la **forge centrale** (anneau doré au pied du rocher) : **une pièce par
+      seconde** tant qu'on y reste ;
+    - **+4** par élimination, **+8** par élimination définitive, **+12** par lit détruit.
+  - **Marchand** : sur chaque île, un comptoir « BOUTIQUE » ; à côté du sien, **F**
+    (bouton **🛒 BOUTIQUE** sur téléphone) ouvre la boutique, **1 à 8** (ou toucher
+    l'article) achète. Le serveur vérifie tout (distance, pièces, achat utile) :
 
-  Prévu ensuite : pièces et boutique (étape 2), blocs à poser et casser (étape 3),
+    | Touche | Article | Prix |
+    |---|---|---|
+    | 1 | Tornade (fusil d'assaut) | 12 |
+    | 2 | Cracheur (fusil à pompe) | 14 |
+    | 3 | Longue-vue (sniper) | 20 |
+    | 4 | Boum-boum (lance-roquettes) | 32 |
+    | 5 | Armure : +50 points (100 au plus), qui encaissent les dégâts avant la vie | 10 |
+    | 6 | Grenade (+1, 3 au plus ; pas de recharge dans ce mode) | 6 |
+    | 7 | Soin : vie remise à 100 | 5 |
+    | 8 | Munitions : réserves pleines pour ses armes | 4 |
+
+  - On commence (et on réapparaît) avec le **pistolet seul**, sans grenade ni
+    armure : les armes pas encore achetées sont grisées 🔒 (touche et molette les
+    sautent). **Les achats sont perdus à la mort, les pièces restent.**
+
+  Prévu ensuite : blocs à poser et casser (étape 3),
   équipes Rouge contre Bleu (étape 4). **Provisoire** : en attendant les blocs, des
   ponts de planches fixes relient chaque île au centre ; ils disparaîtront à
   l'étape 3, quand les joueurs construiront leurs propres ponts.
@@ -517,7 +545,7 @@ Le fichier `.env` est exclu de Git et de l'archive ZIP.
 npm test
 ```
 
-**222 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
+**230 tests** (Vitest), dont de vraies parties jouées par des robots connectés en
 Socket.IO à un vrai serveur :
 
 - **Simulation partagée** : vitesses de marche et de course, gravité, saut, collisions
@@ -601,7 +629,7 @@ Socket.IO à un vrai serveur :
   dégâts, mur qui arrête le coup mais pas les barreaux d'une cellule, compensation de
   latence (cible replacée où l'attaquant la voyait), Blindage qui survit au coup dans
   le dos ; salon : le mode impose le pénitencier et refuse une autre arène.
-- **Bedwars** (`tests/bedwars.test.ts`, 15 tests) : Archipel (6 îles symétriques à
+- **Bedwars** (`tests/bedwars.test.ts`, 23 tests) : Archipel (6 îles symétriques à
   60°, apparitions et lit sur la même île, au sol ; une chute hors de l'île passe sous
   la limite du vide ; points d'apparition tirés seulement au-dessus du sol), répartition
   des bases selon le nombre de joueurs ; salon : arène imposée par le mode et refusée
@@ -610,7 +638,15 @@ Socket.IO à un vrai serveur :
   trop loin, dégât reçu qui interrompt ; réapparition tant que le lit est debout puis
   élimination et victoire du dernier en jeu ; partie à 3 ; chute créditée au dernier
   tireur ; lits qui tombent à 7 min, phase « plus de lits », fin au temps ; départ
-  d'un joueur.
+  d'un joueur. Étape 2 : catalogue (8 articles, marchand et forge au sol sur chaque
+  île, piégeur non permis) ; départ au pistolet seul (autres armes refusées par la
+  simulation), sans grenade qui revient ; forge (une pièce toutes les 3 s, plafond à
+  20, pillée par un adversaire, rien pour les îles vides) ; forge centrale (une par
+  seconde, rien à l'écart) ; achats (trop loin, pas assez de pièces, arme déjà
+  possédée, article inconnu, marchand d'un autre refusé ; arme achetée utilisable) ;
+  armure, grenades, soin et munitions bornés, armure qui encaisse avant la vie ;
+  récompenses (+4, +12, +8), achats perdus à la mort et pièces gardées, boutique
+  fermée après la partie ; forge d'un joueur éliminé à l'arrêt.
 - **Écran à la verticale** (`tests/viewport.test.ts`, 3 tests) : rien ne change en
   paysage ; en portrait, champ horizontal nettement élargi (> 60°) sans dépasser
   115° de champ vertical ; progressif et borné.
@@ -753,7 +789,14 @@ bout de 5 s sur son île ; Alice, à côté du lit de Bob, voit l'invite « Main
 détruire le lit de Bob », la jauge monte et le lit disparaît chez les deux (Bob
 prévenu) ; sur le téléphone, le bouton « 🛏️ LIT » détruit le lit d'Alice ; Bob, touché
 par Alice puis tombé dans le vide, est éliminé (« Vide • FINAL », point pour Alice) ;
-Alice gagne (« Dernier joueur encore en jeu »). Captures `90` à `98`.
+Alice gagne (« Dernier joueur encore en jeu »). Étape 2 : armes 2 à 5 verrouillées
+au départ (touche 2 refusée), bourse au HUD ; pièces de la forge centrale ; Alice
+pille la forge de Bob ; à côté de son marchand, invite « F : ouvrir la boutique »,
+F ouvre, 1 achète la Tornade (en main aussitôt), 5 l'armure, la Tornade passe
+« POSSÉDÉ », F referme ; sur le téléphone, bouton « 🛒 BOUTIQUE », achat d'une
+grenade au doigt, Longue-vue trop chère refusée, boutique fermée en s'éloignant ;
+après une mort, retour au pistolet, armure perdue, pièces gardées. Captures `90` à
+`101`.
 
 ```bash
 npm install --no-save playwright
@@ -880,7 +923,7 @@ duel-zone/
 │       ├── network/
 │       │   ├── SocketClient.ts  Connexion Socket.IO, session, accusés de réception
 │       │   └── NetworkState.ts  Horloge serveur, tampon d'instantanés, interpolation
-│       ├── ui/                MainMenu, Lobby, HUD, Results, Settings, PauseMenu,
+│       ├── ui/                MainMenu, Lobby, HUD, Results, Settings, PauseMenu, Shop (boutique Bedwars),
 │       │                      TouchControls (commandes tactiles), keys (libellés PC / mobile)
 │       └── styles/main.css
 ├── server/
@@ -892,7 +935,7 @@ duel-zone/
 │       ├── networking/        Événements Socket.IO, sessions, boucle de ticks
 │       └── security/          Validation, limitation de débit, origines
 ├── shared/                    Code commun client + serveur
-│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), couteau (knife.ts), Bedwars (bedwars.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
+│   ├── constants/             Règles (game.ts), modes de jeu (modes.ts), armes (weapons.ts), classes (classes.ts), piégeur et mines (trapper.ts), couteau (knife.ts), Bedwars : lits, économie et boutique (bedwars.ts), chasse (hunt.ts), cache-cache (hideseek.ts)
 │   ├── types/protocol.ts      Protocole réseau typé
 │   ├── sim/                   Simulation déterministe partagée (mouvement, armes, hitbox, physique, muret de chasse huntWall.ts, déguisements disguise.ts, coup de couteau melee.ts)
 │   └── maps/                  Les 6 arènes (dont l'Archipel du Bedwars, skyIslands.ts), terrain de chasse (huntRange.ts), outils de construction (builders.ts) et registre
@@ -1071,10 +1114,11 @@ statistiques, puis son modèle 3D dans `client/src/game/Weapons.ts` et son son d
   latence, un joueur peut être touché juste après avoir reculé (comme pour les tirs).
   L'équilibre (34 dégâts, 0,5 s, coup dans le dos mortel, Camouflage permis) n'a été
   testé que par des robots.
-- Bedwars : seule l'étape 1 est faite (pas encore de pièces, de boutique, de blocs ni
-  d'équipes) ; les ponts fixes vers le centre sont provisoires. Destruction du lit à
-  la touche F (pas au tir). L'équilibre (5 s de réapparition, 2 s pour casser un lit,
-  7 min) n'a été testé que par des robots.
+- Bedwars : étapes 1 et 2 faites (pas encore de blocs ni d'équipes) ; les ponts
+  fixes vers le centre sont provisoires. Destruction du lit à la touche F (pas au
+  tir). Pas de mine à acheter (le piégeur n'est pas permis). L'équilibre (5 s de
+  réapparition, 2 s pour casser un lit, 7 min, prix et revenus des forges) n'a été
+  testé que par des robots.
 - Pas de matchmaking public : on joue entre amis avec un code.
 - Les salles sont perdues si le serveur redémarre (redéploiement ou mise en veille sur
   le plan gratuit de Render).

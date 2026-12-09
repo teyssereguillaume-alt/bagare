@@ -20,6 +20,10 @@ export class InputManager {
   private abilityLatch = false;
   private wheel = 0;
   private weaponKey: number | null = null;
+  /** Bedwars : boutique ouverte (les chiffres achètent), appuis sur F et chiffre tapé. */
+  shopMode = false;
+  private useLatch = false;
+  private shopKey: number | null = null;
   locked = false;
   enabled = false;
   /** Mode tactile : pas de pointer lock, commandes à l'écran. */
@@ -158,8 +162,11 @@ export class InputManager {
         if (e.code === 'Space') this.jumpLatch = true;
         if (e.code === 'KeyG') this.grenadeLatch = true;
         if (e.code === 'KeyE') this.abilityLatch = true;
-        const m = /^Digit([1-5])$/.exec(e.code) ?? /^Numpad([1-5])$/.exec(e.code);
-        if (m) this.weaponKey = Number(m[1]) - 1;
+        if (e.code === 'KeyF') this.useLatch = true;
+        // Bedwars : boutique ouverte, les chiffres 1 à 8 achètent (au lieu de changer d'arme).
+        const d = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+        if (d && this.shopMode) this.shopKey = Number(d[1]) - 1;
+        else if (d && Number(d[1]) <= 5) this.weaponKey = Number(d[1]) - 1;
       }
       this.keys.add(e.code);
       if (this.locked && ['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
@@ -180,6 +187,20 @@ export class InputManager {
     const r = { dx: this.dx, dy: this.dy };
     this.dx = this.dy = 0;
     return r;
+  }
+
+  /** Bedwars : appui sur F (ouvre ou ferme la boutique à côté du marchand). */
+  consumeUsePress(): boolean {
+    const u = this.useLatch && this.locked;
+    this.useLatch = false;
+    return u;
+  }
+
+  /** Bedwars : chiffre tapé boutique ouverte (index d'article), null sinon. */
+  consumeShopKey(): number | null {
+    const k = this.shopKey;
+    this.shopKey = null;
+    return k;
   }
 
   consumeWeaponKey(): number | null {

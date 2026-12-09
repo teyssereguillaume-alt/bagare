@@ -11,6 +11,7 @@ import { MINE } from '@shared/constants/trapper';
 import { WEAPONS } from '@shared/constants/weapons';
 import { SLOTS, type KillFeedEvent, type RoomStateDTO } from '@shared/types/protocol';
 import { h } from './dom';
+import { ShopPanel } from './Shop';
 import { keyLabel } from './keys';
 import type { TouchButtons, TouchControls } from './TouchControls';
 
@@ -36,6 +37,10 @@ export interface HudFrame {
   knife?: boolean;
   /** Boutons tactiles à afficher (null hors mode tactile). */
   touch?: TouchButtons | null;
+  /** Bedwars : armes possédées (masque), pièces et armure (null hors Bedwars). */
+  owned?: number;
+  coins?: number | null;
+  armor?: number | null;
 }
 
 export interface HudGear {
@@ -114,6 +119,14 @@ export class HUD {
   private readonly abilityFill: HTMLDivElement;
   private readonly grenade: HTMLDivElement;
   private readonly grenadeCount: HTMLSpanElement;
+  private readonly coins: HTMLDivElement;
+  private readonly coinsCount: HTMLSpanElement;
+  private lastCoins = 0;
+  private readonly armor: HTMLDivElement;
+  private readonly armorFill: HTMLDivElement;
+  private readonly armorNum: HTMLSpanElement;
+  /** Bedwars : boutique du marchand. */
+  readonly shop: ShopPanel;
   private gearKey = '';
   private readonly modeInfo: HTMLDivElement;
   /** Joueur KO qui suit un autre joueur (parties à 3 ou plus). */
@@ -207,6 +220,12 @@ export class HUD {
     this.abilityState = h('span', { class: 'ab-state' });
     this.abilityFill = h('div', { class: 'ab-fill' });
     this.ability = h('div', { class: 'gear-chip ability' }, this.abilityFill, h('kbd', {}, 'E'), h('div', { class: 'ab-text' }, this.abilityName, this.abilityState));
+    this.coinsCount = h('span', { class: 'co-count' }, '0');
+    this.coins = h('div', { class: 'gear-chip coins hidden', title: 'Pièces (Bedwars)' }, h('span', { class: 'co-icon' }, '🪙'), this.coinsCount);
+    this.armorFill = h('div', { class: 'ar-fill' });
+    this.armorNum = h('span', { class: 'ar-num' });
+    this.armor = h('div', { class: 'armor-row hidden' }, h('span', { class: 'ar-icon' }, '🛡️'), h('div', { class: 'ar-bar' }, this.armorFill), this.armorNum);
+    this.shop = new ShopPanel();
     this.grenadeCount = h('span', { class: 'gr-count' }, `×${GRENADE.max}`);
     this.grenade = h('div', { class: 'gear-chip grenade', title: `Grenade (une toutes les ${GRENADE.cooldown} s)` }, h('kbd', {}, 'G'), h('span', { class: 'gr-icon' }), this.grenadeCount);
 
@@ -234,16 +253,22 @@ export class HUD {
       this.notice,
       this.killfeed,
       this.center,
-      h('div', { class: 'hud-health' }, this.heart, h('div', {}, this.hpNum, h('div', { class: 'hp-bar' }, this.hpFill))),
-      h('div', { class: 'hud-gear' }, this.ability, this.grenade),
+      h('div', { class: 'hud-health' }, this.heart, h('div', {}, this.hpNum, h('div', { class: 'hp-bar' }, this.hpFill), this.armor)),
+      h('div', { class: 'hud-gear' }, this.ability, this.grenade, this.coins),
       h('div', { class: 'hud-ammo' }, this.wname, h('div', { class: 'ammo-main' }, this.mag, this.res), slotsBox),
       this.fps,
       this.clickToPlay,
+      this.shop.el,
     );
   }
 
   show(): void {
     this.el.classList.remove('hidden');
+  }
+
+  /** Bedwars : appui sur le bouton tactile « BOUTIQUE ». */
+  consumeShopTap(): boolean {
+    return this.touchUi?.consumeShopTap() ?? false;
   }
 
   /** Branche les commandes tactiles (sous les autres éléments du HUD). */
@@ -390,8 +415,10 @@ export class HUD {
       this.res.textContent = `/ ${f.reserve[f.weapon] ?? 0}`;
       this.wname.textContent = w.name;
     }
+    const owned = f.owned ?? -1;
     this.slots.forEach((el, i) => {
       el.classList.toggle('active', i === f.weapon);
+      el.classList.toggle('locked', (owned & (1 << i)) === 0);
       el.classList.toggle('empty', (f.mag[i] ?? 0) + (f.reserve[i] ?? 0) === 0);
     });
     this.reloadBox.classList.toggle('hidden', f.reload < 0 || !f.alive);
@@ -408,6 +435,25 @@ export class HUD {
     this.scope.classList.toggle('hidden', !f.scoped || !f.alive);
 
     this.updateGear(f.gear, f.alive);
+
+    // Bedwars : pièces et armure.
+    const coins = f.coins ?? null;
+    this.coins.classList.toggle('hidden', coins === null);
+    if (coins !== null && this.coinsCount.textContent !== String(coins)) {
+      if (coins > this.lastCoins) {
+        this.coins.classList.remove('gain');
+        void this.coins.offsetWidth;
+        this.coins.classList.add('gain');
+      }
+      this.coinsCount.textContent = String(coins);
+    }
+    this.lastCoins = coins ?? 0;
+    const armor = f.armor ?? 0;
+    this.armor.classList.toggle('hidden', armor <= 0 || !f.alive);
+    if (armor > 0) {
+      this.armorFill.style.transform = `scaleX(${Math.min(1, armor / 100)})`;
+      this.armorNum.textContent = String(Math.round(armor));
+    }
 
     this.fps.classList.toggle('hidden', !this.showFps);
     if (this.showFps) this.fps.textContent = `${Math.round(f.fps)} FPS • ${Math.round(f.ping)} ms`;
@@ -457,7 +503,9 @@ export class HUD {
    * Bedwars : invite sous le viseur quand un lit adverse est à portée (null :
    * masquée) et jauge de destruction (0 à 1).
    */
+  /** Invite sous le viseur ; `progress` négatif : sans jauge (simple consigne). */
   setUsePrompt(text: string | null, progress = 0, color = ''): void {
+    this.usePrompt.classList.toggle('nobar', progress < 0);
     const p = Math.round(Math.max(0, Math.min(1, progress)) * 100);
     const key = `${text}|${p}|${color}`;
     if (key === this.useKey) return;

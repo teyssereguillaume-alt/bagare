@@ -394,6 +394,13 @@ export interface BedwarsSnap {
   p: number;
   /** Emplacement du lit visé par le destinataire (-1 : aucun lit adverse à portée). */
   t: number;
+  /** Mes pièces et mon armure. */
+  c: number;
+  ar: number;
+  /** Pièces en attente dans la forge de chaque base (index des bases de l'arène). */
+  f: number[];
+  /** 1 : je suis à côté du marchand de ma base (achat possible). */
+  m: number;
 }
 
 /** Bedwars : un lit vient d'être détruit (`by` null : tous les lits tombent à la fin du temps). */
@@ -426,6 +433,9 @@ export type ErrorCode =
   | 'SERVER_FULL'
   | 'MATCH_IN_PROGRESS';
 
+/** Réponse du serveur à un achat (Bedwars). */
+export type ShopResult = { ok: true; coins: number } | { ok: false; msg: string };
+
 export interface ClientToServerEvents {
   'room:create': (payload: { name: string }, ack: (res: AckResult<{ state: RoomStateDTO }>) => void) => void;
   'room:join': (payload: { code: string; name: string }, ack: (res: AckResult<{ state: RoomStateDTO }>) => void) => void;
@@ -439,6 +449,8 @@ export interface ClientToServerEvents {
   /** Après un match : retour au salon de tous les joueurs (pour changer d'arène). */
   'room:lobby': () => void;
   input: (cmds: InputCmd[]) => void;
+  /** Bedwars : achat chez le marchand (identifiant d'article, voir SHOP_ITEMS). */
+  'shop:buy': (payload: { item: string }, ack: (res: ShopResult) => void) => void;
   'time:ping': (clientTime: number, ack: (serverTime: number) => void) => void;
 }
 

@@ -3,7 +3,8 @@
  * prédiction, interpolation de l'adversaire, effets, audio et HUD.
  */
 import * as THREE from 'three';
-import { BEDWARS } from '@shared/constants/bedwars';
+import { BEDWARS, SHOP_ITEMS } from '@shared/constants/bedwars';
+import { ownsWeapon } from '@shared/sim/state';
 import { CLASSES, getClass, type ClassId } from '@shared/constants/classes';
 import { getMode, gunGameWeapon } from '@shared/constants/modes';
 import { HIDESEEK } from '@shared/constants/hideseek';
@@ -57,6 +58,8 @@ import { emptyStats, type MatchStats } from '../ui/Results';
 import type { GameSettings } from '../ui/Settings';
 import type { AudioEngine } from './Audio';
 import { BedsView } from './Beds';
+import { MerchantsView } from './Merchants';
+import { shopBlock, type ShopStock } from '../ui/Shop';
 import { FPSCamera } from './Camera';
 import { PLAYER_COLORS } from './Characters';
 import { Effects, type ProjectileVisual } from './Effects';
@@ -178,6 +181,12 @@ export class Game {
   private bw: BedwarsSnap | null = null;
   /** Bedwars : lits détruits vus (tests) et heure de la dernière alerte « ton lit ». */
   private bedsBroken = 0;
+  /** Bedwars : marchands et forges, boutique ouverte, pièces au dernier instantané, achats réussis. */
+  private merchants: MerchantsView | null = null;
+  private shopOpen = false;
+  private buying = false;
+  private lastCoins = -1;
+  private purchases = 0;
   /** Numéro de la dernière apparition appliquée à la caméra (voir Snapshot.sp). */
   private spawnSeq = -1;
   private spawnYaw = 0;
@@ -281,7 +290,14 @@ export class Game {
     document.addEventListener('fullscreenchange', later);
     input.onWeaponCycle = (dir) => {
       if (this.mode !== 'match') return;
-      this.desiredWeapon = (this.desiredWeapon + dir + WEAPON_COUNT) % WEAPON_COUNT;
+      // Bedwars : la molette saute les armes pas encore achetées.
+      const st = this.local.state;
+      let w = this.desiredWeapon;
+      for (let i = 0; i < WEAPON_COUNT; i++) {
+        w = (w + dir + WEAPON_COUNT) % WEAPON_COUNT;
+        if (ownsWeapon(st, w)) break;
+      }
+      this.desiredWeapon = w;
     };
     this.enterMenu();
     this.renderer.setAnimationLoop(() => this.frame());
@@ -353,6 +369,16 @@ export class Game {
       });
       this.beds.sync(this.bw);
       this.scene.add(this.beds.group);
+    }
+    if (this.merchants) {
+      this.scene.remove(this.merchants.group);
+      this.merchants.dispose();
+      this.merchants = null;
+    }
+    if (this.map.bases) {
+      this.merchants = new MerchantsView(this.map);
+      this.merchants.sync(this.bw);
+      this.scene.add(this.merchants.group);
     }
     this.remoteProjectiles.clear();
     this.localRockets = [];
@@ -699,6 +725,11 @@ export class Game {
     this.respawnAt = s.ra;
     this.bw = s.bw ?? null;
     this.beds?.sync(this.bw);
+    this.merchants?.sync(this.bw);
+    // Bedwars : tintement quand des pièces arrivent (forge, récompense) ; pas pour un achat.
+    const coins = this.bw ? this.bw.c : -1;
+    if (coins > this.lastCoins && this.lastCoins >= 0) this.audio.coin();
+    this.lastCoins = coins;
     this.hud.setBeds(this.bw ? this.bw.a : null, this.room?.eliminated ?? []);
     this.hunt = s.hunt;
     this.hs = s.hs;
@@ -1260,6 +1291,7 @@ export class Game {
     this.gear.update(dt);
     this.mineVis.update(dt);
     this.beds?.update(dt);
+    this.merchants?.update(dt);
     this.render();
   }
 
@@ -1318,8 +1350,11 @@ export class Game {
       this.hud.showNotice(`Le piégeur n’a pas d’arme : ${how.toLowerCase()} pour poser une mine`, false, 1600);
     } else if (wk !== null && controllable) {
       if (locked >= 0 && wk !== locked) this.hud.showNotice('Arme imposée par le mode de jeu', false, 1200);
+      else if (!ownsWeapon(s, wk)) this.hud.showNotice(`${WEAPONS[wk]!.name} : à acheter chez le marchand de ta base`, false, 1600);
       else this.desiredWeapon = wk;
     }
+    // Bedwars : arme perdue (mort) ou pas encore achetée : on reprend la première possédée.
+    if (!ownsWeapon(s, this.desiredWeapon)) this.desiredWeapon = Math.max(0, WEAPONS.findIndex((_, i) => ownsWeapon(s, i)));
     if (locked >= 0) this.desiredWeapon = locked;
     if (locked !== this.lastLocked) {
       // Course aux armes : nouvelle arme après une élimination.
@@ -1485,6 +1520,7 @@ export class Game {
 
     // Compte à rebours et messages centraux
     this.updateCenterMessage(room, alive);
+    this.updateShop(alive, matchEnded);
     this.updateUsePrompt(alive, matchEnded);
 
     // Informations propres au mode (zone, progression des armes, prolongation)
@@ -1512,7 +1548,10 @@ export class Game {
       gear: this.hudGear(),
       mines: this.isTrapper ? { placed: this.myMines, max: this.explosive ? Infinity : MINE.max } : null,
       knife: this.isKnife,
-      touch: this.input.touch ? { ...this.touchButtons(alive, matchEnded), use: this.bedTarget(alive, matchEnded) >= 0 } : null,
+      touch: this.input.touch ? { ...this.touchButtons(alive, matchEnded), use: this.bedTarget(alive, matchEnded) >= 0 ? 'bed' : this.shopAvailable(alive, matchEnded) ? 'shop' : false } : null,
+      owned: st.owned,
+      coins: this.bw ? this.bw.c : null,
+      armor: this.bw ? this.bw.ar : null,
     });
   }
 
@@ -1591,7 +1630,7 @@ export class Game {
       else if (this.grenadeOptimistic[0] < grenades) {
         // Lancer local pas encore confirmé : la recharge démarre tout de suite à l'écran.
         grenades = this.grenadeOptimistic[0];
-        if (grenadeCd <= 0) grenadeCd = GRENADE.cooldown;
+        if (grenadeCd <= 0 && !this.bw) grenadeCd = GRENADE.cooldown;
       }
     }
     return { cls: (CLASSES[g.c] ?? CLASSES[2]!).id, active: g.a, cooldown: g.cd, grenades, grenadeCd, unlimited: this.explosive, none: this.isKnife };
@@ -1691,6 +1730,86 @@ export class Game {
     this.audio.grenadeThrow(null);
   }
 
+  /** Bedwars : achat possible (vivant, partie en cours, à côté du marchand de sa base, d'après le serveur). */
+  private shopAvailable(alive: boolean, matchEnded: boolean): boolean {
+    const phase = this.room?.phase;
+    return !!this.bw && this.bw.m === 1 && alive && !matchEnded && !this.paused && (phase === 'playing' || phase === 'sudden');
+  }
+
+  /** Bedwars : ce que possède le joueur (boutique). */
+  private shopStock(): ShopStock {
+    const st = this.local.state;
+    return {
+      coins: this.bw?.c ?? 0,
+      owned: st.owned,
+      armor: this.bw?.ar ?? 0,
+      grenades: this.myGear?.g ?? 0,
+      hp: this.local.hp,
+      ammoMissing: WEAPONS.some((w, i) => ownsWeapon(st, i) && (st.reserve[i] ?? 0) < w.reserve),
+    };
+  }
+
+  /**
+   * Bedwars : boutique. F (ou le bouton 🛒) l'ouvre et la ferme à côté du
+   * marchand ; elle se ferme seule si on s'éloigne, meurt ou met en pause.
+   * Boutique ouverte, les touches 1 à 8 achètent.
+   */
+  private updateShop(alive: boolean, matchEnded: boolean): void {
+    const can = this.shopAvailable(alive, matchEnded);
+    const toggle = this.input.consumeUsePress() || this.hud.consumeShopTap();
+    if (this.shopOpen && !can) this.closeShop();
+    else if (toggle && can && (this.shopOpen || this.bedTarget(alive, matchEnded) < 0)) {
+      if (this.shopOpen) this.closeShop();
+      else this.openShop();
+    }
+    const k = this.input.consumeShopKey();
+    if (this.shopOpen && k !== null && k < SHOP_ITEMS.length) void this.buyItem(k);
+    if (this.shopOpen) this.hud.shop.update(this.shopStock());
+  }
+
+  private openShop(): void {
+    this.shopOpen = true;
+    this.input.shopMode = true;
+    this.hud.shop.onPick = (i) => void this.buyItem(i);
+    this.hud.shop.onClose = () => this.closeShop();
+    this.hud.shop.update(this.shopStock());
+    this.hud.shop.show(this.input.touch);
+    this.audio.click();
+  }
+
+  private closeShop(): void {
+    if (!this.shopOpen) return;
+    this.shopOpen = false;
+    this.input.shopMode = false;
+    this.hud.shop.hide();
+  }
+
+  /** Achat d'un article : refusé tout de suite s'il est inutile ou trop cher, sinon validé par le serveur. */
+  private async buyItem(index: number): Promise<void> {
+    const item = SHOP_ITEMS[index];
+    if (!item || this.buying || !this.shopOpen) return;
+    const block = shopBlock(item, this.shopStock());
+    if (block) {
+      this.hud.shop.flash(index, false);
+      this.audio.dryFire();
+      return;
+    }
+    this.buying = true;
+    const res = await this.socket.buy(item.id);
+    this.buying = false;
+    this.hud.shop.flash(index, res.ok);
+    if (res.ok) {
+      this.purchases++;
+      this.lastCoins = res.coins;
+      this.audio.pickup(null);
+      // Nouvelle arme : en main tout de suite.
+      if (item.weapon >= 0) this.desiredWeapon = item.weapon;
+    } else {
+      this.audio.dryFire();
+      this.hud.showNotice(res.msg, false, 1800);
+    }
+  }
+
   /**
    * Bedwars : lit adverse à portée du joueur local (emplacement de son
    * propriétaire), d'après le serveur ; -1 : aucun.
@@ -1706,7 +1825,11 @@ export class Game {
   private updateUsePrompt(alive: boolean, matchEnded: boolean): void {
     const t = this.bedTarget(alive, matchEnded);
     if (t < 0 || !this.bw) {
-      this.hud.setUsePrompt(null);
+      // À côté de son marchand : comment ouvrir la boutique.
+      if (this.bw && !this.shopOpen && this.shopAvailable(alive, matchEnded)) {
+        const how = this.input.touch ? 'Touche 🛒 BOUTIQUE' : 'F';
+        this.hud.setUsePrompt(`${how} : ouvrir la boutique (🪙 ${this.bw.c})`, -1);
+      } else this.hud.setUsePrompt(null);
       return;
     }
     const key = this.input.touch ? 'Maintiens 🛏️ LIT' : 'Maintiens F';
@@ -2168,6 +2291,13 @@ export class Game {
       bedwars: this.bw ? { bases: this.bw.b, beds: this.bw.a, progress: this.bw.p, target: this.bw.t } : null,
       bedViews: this.beds?.count ?? null,
       bedsBroken: this.bedsBroken,
+      coins: this.bw ? this.bw.c : null,
+      armor: this.bw ? this.bw.ar : null,
+      owned: this.local.state.owned,
+      shopOpen: this.shopOpen,
+      purchases: this.purchases,
+      merchants: this.merchants?.merchantCount ?? null,
+      forges: this.bw ? this.bw.f : null,
       usePrompt: this.hud.usePromptText,
       eliminated: this.room?.eliminated ?? [],
       slashes: this.slashes,

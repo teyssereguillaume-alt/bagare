@@ -20,6 +20,67 @@ export const BEDWARS = {
   bedSize: [1.4, 0.65, 2.3] as const,
 } as const;
 
+/**
+ * Bedwars, étape 2 : économie. Les pièces s'accumulent dans la forge de
+ * chaque base (n'importe qui peut les ramasser en marchant dessus), au pied
+ * du rocher central (revenu tant qu'on y reste) et à chaque exploit.
+ */
+export const ECONOMY = {
+  /** Pièces au début de la partie. */
+  start: 0,
+  /** Forge d'une base occupée : une pièce toutes les … secondes. */
+  forgeEvery: 3,
+  /** Pièces au plus dans une forge (au-delà, elle ne produit plus). */
+  forgeMax: 20,
+  /** Distance (horizontale, m) à laquelle on ramasse le contenu d'une forge. */
+  forgeRadius: 1.5,
+  /** Forge centrale : une pièce toutes les … secondes, tant qu'on reste à moins de `centerRadius` du centre. */
+  centerEvery: 1,
+  centerRadius: 4.6,
+  /** Récompenses. */
+  kill: 4,
+  finalKill: 8,
+  bed: 12,
+  /** Distance (horizontale, m) au marchand de sa base pour acheter. */
+  merchantRange: 3,
+  /** Armure : points de protection au plus (encaissent les dégâts avant la vie). */
+  armorMax: 100,
+  /** Grenades au plus (en Bedwars, elles s'achètent : pas de recharge). */
+  grenadeMax: 3,
+} as const;
+
+export type ShopItemId = 'rifle' | 'shotgun' | 'sniper' | 'launcher' | 'armor' | 'grenade' | 'heal' | 'ammo';
+
+export interface ShopItem {
+  id: ShopItemId;
+  name: string;
+  icon: string;
+  price: number;
+  /** Description courte (boutique). */
+  desc: string;
+  /** Arme débloquée (index dans WEAPONS), sinon -1. */
+  weapon: number;
+}
+
+/** Catalogue du marchand (dans l'ordre des touches 1 à 8). */
+export const SHOP_ITEMS: readonly ShopItem[] = [
+  { id: 'rifle', name: 'Tornade', icon: '🔫', price: 12, desc: 'Fusil d’assaut automatique', weapon: 1 },
+  { id: 'shotgun', name: 'Cracheur', icon: '💥', price: 14, desc: 'Fusil à pompe, ravageur de près', weapon: 2 },
+  { id: 'sniper', name: 'Longue-vue', icon: '🎯', price: 20, desc: 'Fusil de précision', weapon: 3 },
+  { id: 'launcher', name: 'Boum-boum', icon: '🚀', price: 32, desc: 'Lance-roquettes, dégâts de zone', weapon: 4 },
+  { id: 'armor', name: 'Armure', icon: '🛡️', price: 10, desc: '+50 de protection (100 au plus)', weapon: -1 },
+  { id: 'grenade', name: 'Grenade', icon: '💣', price: 6, desc: '+1 grenade (3 au plus)', weapon: -1 },
+  { id: 'heal', name: 'Soin', icon: '❤️', price: 5, desc: 'Vie remise à 100', weapon: -1 },
+  { id: 'ammo', name: 'Munitions', icon: '📦', price: 4, desc: 'Recharge les réserves de tes armes', weapon: -1 },
+];
+
+export function shopItem(id: string): ShopItem | undefined {
+  return SHOP_ITEMS.find((i) => i.id === id);
+}
+
+/** Armes possédées au départ (et après chaque mort) : le pistolet seul. */
+export const BEDWARS_START_WEAPONS = 1 << 0;
+
 /** « Arme » des éliminations par chute dans le vide (fil des éliminations). */
 export const VOID_WEAPON = 8;
 export const VOID_NAME = 'Vide';

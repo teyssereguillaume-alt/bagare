@@ -226,7 +226,7 @@ export const MODES: readonly ModeConfig[] = [
     ...BASE,
     id: 'bedwars',
     name: 'Bedwars',
-    description: `Chacun son île et son lit, au-dessus du vide. Tant que ton lit est debout, tu réapparais (${BEDWARS.respawn} s) ; détruis ceux des autres en restant ${BEDWARS.breakTime} s dessus (F). Sans lit, ta prochaine mort est définitive. Tous les lits tombent à ${BEDWARS.bedsGoneAt / 60} min ; le dernier en jeu gagne.`,
+    description: `Chacun son île et son lit, au-dessus du vide. Tant que ton lit est debout, tu réapparais (${BEDWARS.respawn} s) ; détruis ceux des autres en restant ${BEDWARS.breakTime} s dessus (F). Sans lit, ta prochaine mort est définitive. Pièces à gagner, armes et armure à acheter au marchand de ton île. Tous les lits tombent à ${BEDWARS.bedsGoneAt / 60} min ; le dernier en jeu gagne.`,
     kind: 'continuous',
     target: 0,
     scoreUnit: 'éliminations',
